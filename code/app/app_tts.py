@@ -77,8 +77,8 @@ class _Token:
 _LABELS = ["사람", "장애물"] + [p + v for v in ["자전거", "킥보드", "오토바이"] for p in ("", "세워진 ", "이동 중인 ")]           + [p + v for v in ["차량", "버스"] for p in ("", "멈춰 있는 ", "이동 중인 ")]
 TRIGGER_SENTENCES = [f"{c}시 방향, {l}에 유의하세요." for c in (12, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6) for l in _LABELS]                     + ["신호가 초록불로 바뀌었습니다.", "신호가 빨간불로 바뀌었습니다."]
 
-# 앱이 줄여 말하는 경고 (web/index.html shortWarn): 위험 "멈추세요. 1시 킥보드." · 주의 "1시 킥보드 조심."
-SHORT_SENTENCES = [f"멈추세요. {c}시 {l}." for c in (12, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6) for l in _LABELS] + [f"{c}시 {l} 조심." for c in (12, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6) for l in _LABELS]
+# 앱이 줄여 말하는 경고 (web/index.html shortWarn): 위험 "위험해요. 1시 킥보드." · 주의 "1시 킥보드 조심하세요."
+SHORT_SENTENCES = [f"위험해요. {c}시 {l}." for c in (12, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6) for l in _LABELS] + [f"{c}시 {l} 조심하세요." for c in (12, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6) for l in _LABELS]
 
 
 class AppTTS:

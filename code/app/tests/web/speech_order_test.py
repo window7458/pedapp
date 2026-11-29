@@ -65,7 +65,7 @@ async def main():
     await pg.evaluate("""()=>{ window.__played=[]; say('지하철은 3분 뒤에 도착해요.');
       setTimeout(()=>{ const R=window.__rec; const a=[{transcript:'지하철은 3분 뒤에'}]; a.isFinal=false; R.onresult({resultIndex:0, results:[a]}); }, 300); }""")
     await asyncio.sleep(2); p6 = await pg.evaluate("window.__played"); print('case6', p6); assert p6 == ['지하철은 3분 뒤에 도착해요.'], p6
-    # 7) 짧은 경고: 위험 "멈추세요. 1시 킥보드." · 화면 큰 글씨 '멈추세요'
+    # 7) 짧은 경고: 위험 "위험해요. 1시 킥보드." · 화면 큰 글씨 '위험해요' (11/29)
     await pg.evaluate("()=>{ window.__played=[]; window.__insight.handle({type:'warn', text:'1시 방향, 킥보드에 유의하세요.', prio:3}); }")
     await asyncio.sleep(1.2); print('case7', await pg.evaluate("window.__played"), await pg.evaluate("document.querySelector('#sayH').textContent + ' / ' + document.querySelector('#sayP').textContent"))
     await asyncio.sleep(1.6); await pg.evaluate("Wake.close()")

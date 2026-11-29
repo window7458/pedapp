@@ -19,6 +19,9 @@ import time
 import numpy as np
 
 SCOUT_EVERY_S, FOLLOW_EVERY_S = 2.0, 0.6
+# 11/29 팀 결정(태규 · 상준): 2초마다 혼자 찾는 것 끔. 평소엔 트리거 모델만, "점자블록 찾아줘"(메뉴 · 음성) 했을 때만 점자블록 모델.
+# 따라가다 안 보이거나 못 찾으면 꺼지고, 다시 부를 때까지 안 돈다. TACTILE_AUTO=1 이면 예전처럼 혼자 찾기.
+AUTO_SCOUT = os.environ.get("TACTILE_AUTO", "0") == "1"
 NEED, MIN_AREA = 2, 0.01
 LOST_S, MANUAL_GIVEUP_S = 4.0, 15.0
 COOL_LOST_S, COOL_STOP_S = 20.0, 180.0
@@ -131,8 +134,8 @@ class TactileScout:
         every = FOLLOW_EVERY_S if self.following else SCOUT_EVERY_S
         if not self.on or self.busy or now - self.at < every:
             return
-        if not self.following and now < self.cool_until:
-            return
+        if not self.following and (not AUTO_SCOUT or now < self.cool_until):
+            return                                     # 11/29 팀: 평소엔 점자블록 모델을 안 돌린다 ("점자블록 찾아줘" 했을 때만)
         self.busy, self.at = True, now
         threading.Thread(target=self._look, args=(image.copy(), capture_ms), daemon=True).start()
 

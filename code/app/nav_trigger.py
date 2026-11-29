@@ -202,6 +202,83 @@ class StairsWatch:
                 "priority": "urgent" if kind == "down" else "normal", "track_id": -1, "rule_group": "stairs"}
 
 
+def _guard_walking_direction():
+    """11/29: 서버(OpenCV 5.1)에서 걷는 방향 계산 cv2.findEssentialMat 이 가끔 solvePoly 오류를 낸다.
+    그 오류가 프레임 전체를 실패시켜 그 장의 탐지 · 경고가 통째로 버려졌다 (rev00037 로그: 수십 초씩 연달아 → 경고 16초 늦음).
+    원본은 고치지 않고, 이 계산만 실패하면 '방향 모름'(None, 원래 있는 경우)으로 넘긴다."""
+    wd = sys.modules.get("walking_direction")
+    if wd is None or getattr(wd.recover_direction, "_guarded", False):
+        return
+    orig = wd.recover_direction
+
+    def recover_direction(p, q, k):
+        try:
+            return orig(p, q, k)
+        except Exception:
+            return None
+    recover_direction._guarded = True
+    wd.recover_direction = recover_direction
+
+
+class Escalate:
+    """11/29 사용자: "한 번 주의 줬는데도 안 피하고 위험할 만큼 가까이 다가가면 알림을 또 띄워야 한다".
+    팀 트리거는 한 물체에 한 번만 경고하고, 'urgent'(위험)는 갑자기 끼어듦 한 경우뿐이라 아무리 가까워도 위험이 안 떴다.
+    트리거 규칙은 그대로 두고 그 위에 한 단계만 더한다:
+    - 위험 거리: 물체 아랫변이 화면 아래 12 % 안(발 앞)까지 오고, 키가 화면 30 % 이상, 걷는 방향 가운데 띠(가로 25~75 %)에 걸침
+      (팀 simple_trigger 의 urgent 기준 bottom .9 · height .3 과 같은 크기)
+    - 새 경고가 이미 위험 거리면 → 바로 위험(urgent)
+    - 주의를 준 물체가 15초 안에 위험 거리로 2장 이어 들어오면 → 위험으로 한 번 더 알림 (같은 물체엔 위험 한 번만)"""
+    BOTTOM, HEIGHT, BAND, NEED, KEEP = 0.88, 0.30, (0.25, 0.75), 2, 15.0
+
+    def __init__(self):
+        self.warned = {}            # track_id → dict(t, box, cid, msg, urgent, n)
+
+    def near(self, box, W, H):
+        x1, y1, x2, y2 = box
+        return y2 >= self.BOTTOM * H and (y2 - y1) >= self.HEIGHT * H and             min(x2, self.BAND[1] * W) - max(x1, self.BAND[0] * W) > 0
+
+    def step(self, t, events, dets, W, H, focal):
+        from simple_trigger import clock_direction
+        for e in events:
+            if e.get("event", "").startswith("light_") or e.get("box") is None or e.get("rule_group") == "stairs":
+                continue
+            if self.near(e["box"], W, H):
+                e["priority"] = "urgent"
+            self.warned[e.get("track_id")] = dict(t=t, box=list(e["box"]), cid=e.get("class_id"), label=_label_of(e.get("message")),
+                                                 urgent=e.get("priority") == "urgent", n=0)
+        out = []
+        for tid, w in list(self.warned.items()):
+            if t - w["t"] > self.KEEP:
+                del self.warned[tid]
+                continue
+            if w["urgent"]:
+                continue
+            d = next((d for d in dets if d.get("track_id") == tid), None) or                 next((d for d in dets if d.get("class_id") == w["cid"] and _iou(d["box"], w["box"]) > 0.3), None)
+            if d is None:
+                continue
+            w["box"] = list(d["box"])
+            w["n"] = w["n"] + 1 if self.near(d["box"], W, H) else 0
+            if w["n"] >= self.NEED and w["label"]:
+                w["urgent"] = True
+                clock = clock_direction(d["box"], W, focal or W)
+                out.append({"event": "approach", "rule_group": "escalate_near", "class_id": w["cid"], "class": d.get("class"),
+                            "track_id": tid, "box": list(d["box"]), "clock": clock, "priority": "urgent",
+                            "message": f"{clock}시 방향, {w['label']}에 유의하세요."})
+        return out
+
+
+def _label_of(msg):
+    import re
+    m = re.match(r"^\d{1,2}시 방향, (.+?)에 유의하세요", msg or "")
+    return m.group(1) if m else None
+
+
+def _iou(a, b):
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy
+    return ix * iy / u if u > 0 else 0.0
+
+
 class NavTrigger:
     name = "nav_v12.1"
     is_trigger = True           # pipeline: 이 객체가 인식기이자 트리거
@@ -216,6 +293,7 @@ class NavTrigger:
             imgsz = 640 if dev == "cpu" else 960            # 원본 기본 960. 노트북 CPU 에서는 640 이어야 실시간에 가깝다
         self.log = log
         self.p = Pipeline(str(weights), device=dev, camera_mode="egocentric", imgsz=imgsz, crop=crop)
+        _guard_walking_direction()
         # ── 빠르게 (11/29, 트리거 규칙 코드는 그대로) ──
         # 서버 측정: 한 장 약 137 ms 중 대부분이 CPU 의 움직임 계산(영상 움직임 56 ms + 바닥 흐름 Farneback 44 ms, 이 PC 기준).
         # ① 바닥 흐름은 사진만 있으면 되므로 YOLO · 영상 움직임과 동시에 따로 돌린다 (결과 · 순서는 같음). NAV_PAR_FLOW=0 이면 끔
@@ -267,6 +345,7 @@ class NavTrigger:
         self._err_t = -1e9
         self.stairs = StairsWatch()
         self._stairs_t = -1e9
+        self.escalate = Escalate()
         self._lock = threading.Lock()
         self.preview_overlay = None
         self.info = {"imgsz": imgsz, "crop": crop}
@@ -371,6 +450,11 @@ class NavTrigger:
                     events = [e for e in events if e.get("class_id") != 8] + [st]
                 elif t - self._stairs_t < 5.0:
                     events = [e for e in events if e.get("class_id") != 8]
+            except Exception:
+                pass
+            try:                                          # ④ 주의 준 물체가 위험 거리까지 오면 위험으로 한 번 더 (11/29)
+                ctx = debug.get("context", {}) or {}
+                events = events + self.escalate.step(t, events, debug.get("detections", []), image.shape[1], image.shape[0], ctx.get("focal_px"))
             except Exception:
                 pass
             self._pending = events

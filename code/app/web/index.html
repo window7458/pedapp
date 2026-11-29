@@ -15,10 +15,10 @@
 <link rel="stylesheet" href="app.css">
 <style>
 .agent{cursor:pointer}
-#stage{position:absolute;right:18px;top:64px;width:96px;height:128px;border-radius:16px;cursor:zoom-in;overflow:hidden;background:#0b1220;z-index:4;box-shadow:0 8px 20px rgba(10,20,60,.25)}
+#stage{position:absolute;right:18px;top:64px;width:clamp(120px,40vw,180px);height:auto;aspect-ratio:3/4;border-radius:16px;cursor:zoom-in;overflow:hidden;background:#0b1220;z-index:4;box-shadow:0 8px 20px rgba(10,20,60,.25)}
 #stage.big{left:18px;right:18px;width:auto;height:auto;aspect-ratio:3/4;max-width:520px;margin:0 auto;z-index:20;cursor:zoom-out}   /* 검증용: 누르면 크게 · 다시 누르면 작게 */
 #stage video,#stage img,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.hasvideo .say{padding-right:104px}
+.hasvideo .say{padding-right:calc(clamp(120px,40vw,180px) + 8px)}   /* 11/29: 미리보기 96×128 → 화면 너비 40 %(360폭 144×192, 412폭 165×220), 큰 글자는 안 가려지게 */
 #notice{position:relative;margin:10px 6px 0 0;padding:12px 14px;border-radius:16px;background:#FFF1F0;color:#C8283A;font-weight:700;font-size:14px;z-index:5}
 .lower{position:relative;z-index:4;display:flex;flex-direction:column;gap:14px;padding:0 18px}
 .start{position:relative;height:clamp(104px,15vh,128px);border-radius:24px;background:var(--sky);color:#fff;overflow:hidden;display:flex;align-items:center;padding:0 22px;text-align:left;
@@ -236,15 +236,15 @@ function calmView(){
   else say3('대기 중', '안녕하세요,<br>준비됐어요', '"세이아이, 시작"이라고 말하거나 아래 버튼을 두 번 누르세요');
 }
 /* 경고 짧게 (11/24 사용자: 말이 너무 길다, 멈추세요 · 피하세요가 잘 안 보인다).
-   트리거 문장 "1시 방향, 킥보드에 유의하세요." → 위험(3): "멈추세요. 1시 킥보드." · 주의(2): "1시 킥보드 조심."
-   화면은 큰 글씨로 할 일(멈추세요 / 조심하세요), 작은 글씨로 방향 · 대상. 서버 app_tts.SHORT_SENTENCES 와 같은 형식(미리 합성). */
+   트리거 문장 "1시 방향, 킥보드에 유의하세요." → 위험(3): "위험해요. 1시 킥보드." · 주의(2): "1시 킥보드 조심하세요."
+   화면은 큰 글씨로 할 일(위험해요 / 조심하세요), 작은 글씨로 방향 · 대상. 서버 app_tts.SHORT_SENTENCES 와 같은 형식(미리 합성). */
 function shortWarn(text, prio){
   const m=String(text||'').match(/^(\d{1,2})시 방향, (.+?)에 유의하세요\.?$/);
   if(!m) return null;
   const where=`${m[1]}시 ${m[2]}`;
-  return prio>=3 ? {say:`멈추세요. ${where}.`, head:'멈추세요', sub:where} : {say:`${where} 조심.`, head:'조심하세요', sub:where};
+  return prio>=3 ? {say:`위험해요. ${where}.`, head:'위험해요', sub:where} : {say:`${where} 조심하세요.`, head:'조심하세요', sub:where};   /* 11/29 사용자: 위험 = 위험해요, 주의 = 조심하세요 */
 }
-function flash(level, text){             // level: warn(멈추세요) | caut(피하세요)
+function flash(level, text){             // level: warn(위험해요) | caut(조심하세요)
   const parts = text.split(/(?<=[.?!])\s+/), act = parts.length>1 ? parts.slice(1).join(' ') : '';
   document.body.classList.remove('warn','caut'); void document.body.offsetWidth; document.body.classList.add(level);
   const head = esc((act || parts[0]).replace(/\.$/,'')).replace(/으로 /,'으로<br>');
@@ -376,7 +376,7 @@ const say = (text, kind='ui', prio) => { speech.push(kind, text, prio); };
 const WARN_LABELS=['사람','장애물', ...['자전거','킥보드','오토바이'].flatMap(v=>['','세워진 ','이동 중인 '].map(p=>p+v)),
                    ...['차량','버스'].flatMap(v=>['','멈춰 있는 ','이동 중인 '].map(p=>p+v))];
 const WARN_CLOCK=[12,1,11,2,10,3,9,4,8,5,7,6];
-function warnClips(){ const out=[]; for(const c of WARN_CLOCK) for(const l of WARN_LABELS){ out.push(`${c}시 ${l} 조심.`, `멈추세요. ${c}시 ${l}.`); } return out; }
+function warnClips(){ const out=[]; for(const c of WARN_CLOCK) for(const l of WARN_LABELS){ out.push(`${c}시 ${l} 조심하세요.`, `위험해요. ${c}시 ${l}.`); } return out; }
 
 /* ── 항상 듣기: 버튼 없이 음성 명령 (말하는 중엔 잠시 멈춤) ── */
 const SR = window.SpeechRecognition||window.webkitSpeechRecognition;
