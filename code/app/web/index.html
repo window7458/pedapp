@@ -544,7 +544,8 @@ if(EAR_MODE==='srv') fetch('/api/stt').then(r=>r.ok?r.json():{on:false}).then(j=
    부르지 않아도 받는 때: 음성 처음 설정 중 · 앱이 네/아니요를 묻는 중 · 주변 설명 대화 중 ·
    "도와줘"(긴급) · 그때만 쓰는 짧은 대답(탔어 · 내렸어 · 다 왔어 · 그만 기다려 · 다 건넜어).
    길거리 소리나 옆 사람 말로 안내가 끊기거나 경고가 밀리지 않게 하려는 것. ── */
-const WAKE_RE=/(세|쎄|새|쌔)\s*이\s*아\s*이|say\s*eye|sayeye|세이\s*i/ig;
+/* 크롬은 "세이아이"를 "세 아이" · "새 아이" · "세이야" · "say I" · "3 아이" 처럼 적는다 → 비슷하게 적힌 것도 받는다 (11/29 실기: 몇 번 말해도 못 알아들음) */
+const WAKE_RE=/^\s*(세|쎄|새|쌔|셰|제|재)\s*이?\s*(아|야|하|애)\s*이?(?=\s|$|[,.!?~])|^\s*(세|쎄)\s*이(?=\s|$|[,.!?~])|(세|쎄|새|쌔|셰)\s*이\s*(아|야|하)\s*이|say\s*(i|eye|ai)(?![a-z])|sayeye|say\s*(아이|이)|^\s*3\s*아이|세이\s*(i|ai)(?![a-z])/ig;
 const NOWAKE=new Set(['sos','boarded','trip_off','trip_walk_done','bus_wait_end','cross_end']);
 const Wake={until:0, WINDOW:8000,
   open(){ return performance.now()<this.until; },
@@ -561,6 +562,7 @@ const Wake={until:0, WINDOW:8000,
       return rest.length ? rest : null;
     }
     if(this.free()) return alts;
+    if(!this.open()) $('#earText').textContent=`들은 말: ${alts[0].slice(0,20)} · "세이아이" 하고 불러 주세요`;   /* 크롬이 뭐라고 들었는지 보이게 */
     const short=alts.map(a=>a.replace(/[\s.,!?~…]/g,'')).filter(a=>a.length && a.length<=8);
     if(short.some(a=>NOWAKE.has(parseCommand(a)) && (parseCommand(a)!=='sos' || /^(도와줘|도와주세요|살려줘|살려주세요)$/.test(a)))) return alts;
     return null;
