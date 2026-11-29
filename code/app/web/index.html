@@ -406,7 +406,7 @@ const earsWeb = (() => {
       for(let i=e.resultIndex;i<e.results.length;i++){ if(fired.has(i)) continue;
         const heardAlts=[...e.results[i]].map(a=>a.transcript);
         if(isEcho(heardAlts[0])) continue;                     // 앱이 말한 소리 → 무시
-        const alts=Wake.gate(heardAlts); if(!alts) continue;   // "세이아이"로 부르지 않은 말 → 무시 (주변 소리 · 옆 사람 말)
+        const alts=Wake.gate(heardAlts, e.results[i].isFinal); if(!alts) continue;   // "세이아이"로 부르지 않은 말 → 무시 (주변 소리 · 옆 사람 말)
         if(speech.busy()) speech.bargeIn();                    // 사용자가 앱에게 말을 시작함 → 하던 대답 · 안내를 멈춤 (경고는 그대로)
         if(e.results[i].isFinal){ midAt=0; handleSpeech(alts); }
         else { midAt=performance.now(); if(handleQuick(alts)){ fired.add(i); midAt=0; } } }
@@ -421,7 +421,7 @@ const earsWeb = (() => {
   /* 앱이 말하는 동안에도 계속 듣는다(끼어들기). 내 목소리는 isEcho 로 거른다. 아이폰은 말하기와 듣기를 함께 못 해서 예전처럼 멈춘다 */
   function pause(){ if(!IOS){ if(S.listen && !denied && SR) label('말하는 중 · 말하면 멈춰요', true); return; }
     paused=true; if(on){ try{ rec.abort(); }catch(e){} on=false; } if(S.listen && !denied && SR) label('말하는 중'); }
-  function resume(){ if(!IOS){ if(on) label(EAR_IDLE, true); return; } if(!paused) return; paused=false; clearTimeout(retry); retry=setTimeout(start, 250); }
+  function resume(){ if(!IOS){ if(on) label(Wake.open() ? '네, 말씀하세요' : EAR_IDLE, true); return; } if(!paused) return; paused=false; clearTimeout(retry); retry=setTimeout(start, 250); }
   function stop(){ paused=false; clearTimeout(retry); if(on){ try{ rec.abort(); }catch(e){} on=false; } label(S.listen?'듣기 준비 중':'항상 듣기 꺼짐'); }
   function kick(){ if(denied || fails){ denied=false; fails=0; clearTimeout(retry); } start(); }   /* 화면을 누를 때: 권한 거절 · 실패 대기를 풀고 바로 듣기 */
   const talking=()=> on && midAt>0 && performance.now()-midAt < 1500;   /* 말하는 중 (중간 결과가 1.5초 안에 들어옴) */
@@ -545,7 +545,7 @@ if(EAR_MODE==='srv') fetch('/api/stt').then(r=>r.ok?r.json():{on:false}).then(j=
    "도와줘"(긴급) · 그때만 쓰는 짧은 대답(탔어 · 내렸어 · 다 왔어 · 그만 기다려 · 다 건넜어).
    길거리 소리나 옆 사람 말로 안내가 끊기거나 경고가 밀리지 않게 하려는 것. ── */
 /* 크롬은 "세이아이"를 "세 아이" · "새 아이" · "세이야" · "say I" · "3 아이" 처럼 적는다 → 비슷하게 적힌 것도 받는다 (11/29 실기: 몇 번 말해도 못 알아들음) */
-const WAKE_RE=/^\s*(세|쎄|새|쌔|셰|제|재)\s*이?\s*(아|야|하|애)\s*이?(?=\s|$|[,.!?~])|^\s*(세|쎄)\s*이(?=\s|$|[,.!?~])|(세|쎄|새|쌔|셰)\s*이\s*(아|야|하)\s*이|say\s*(i|eye|ai)(?![a-z])|sayeye|say\s*(아이|이)|^\s*3\s*아이|세이\s*(i|ai)(?![a-z])/ig;
+const WAKE_RE=/^\s*(세|쎄|새|쌔|셰|제|재)\s*이?\s*(아|야|하|애)\s*이?(?=\s|$|[,.!?~])|^\s*(세|쎄)\s*이(?=\s|$|[,.!?~])|(세|쎄|새|쌔|셰)\s*이\s*(아|야|하)\s*이|say\s*(i|eye|ai)(?![a-z])|sayeye|say\s*(아이|이)|^\s*3\s*아이|세이\s*(i|ai)(?![a-z])|^\s*(세|쎄)\S*|^\s*say\S*/ig;   /* 마지막 두 개: "세" · "쎄" · "say" 로 시작하는 말은 거의 다 앱을 부른 것 (11/29 사용자) */
 const NOWAKE=new Set(['sos','boarded','trip_off','trip_walk_done','bus_wait_end','cross_end']);
 const Wake={until:0, WINDOW:8000,
   open(){ return performance.now()<this.until; },
@@ -554,11 +554,12 @@ const Wake={until:0, WINDOW:8000,
     if(!was){ beep('listen'); try{ navigator.vibrate && navigator.vibrate(40); }catch(e){} $('#earText').textContent='네, 말씀하세요'; } },
   close(){ this.until=0; },
   /* 들은 말 후보 → 명령으로 볼 후보(부르는 말은 뺌), 아니면 null (앱에게 한 말이 아님) */
-  gate(alts){
+  gate(alts, final=true){
     alts=alts.map(a=>String(a||''));
     if(alts.some(a=>{ WAKE_RE.lastIndex=0; return WAKE_RE.test(a); })){
       this.arm();
       const rest=alts.map(a=>a.replace(WAKE_RE,' ').replace(/^[\s,.!?~]*(야|아)?[\s,.!?~]+/,'').trim()).filter(a=>a.replace(/[\s.,!?~]/g,'').length>0);
+      if(final && !rest.length){ say('네.'); this.until=performance.now()+this.WINDOW; }   /* "세이아이"만 부르면 "네." 하고 대답 (11/29 사용자). 명령까지 같이 말하면 바로 실행 */
       return rest.length ? rest : null;
     }
     if(this.free()) return alts;
@@ -735,7 +736,7 @@ function connect(){
                       if(S.running) sendCmd({type:'set_source', mode:S.mode});
                       if(was && S.running) say('서버와 다시 연결됐어요.');
                       for(const o of S.pending.splice(0)) sendCmd(o);
-                      if(!S.prefetched){ S.prefetched=true; setTimeout(()=>{ speech.prefetch(warnClips(), 3); speech.prefetch(FIXED); }, 1500); }   /* 경고 문장 먼저, 3개씩 동시에 */ };
+                      if(!S.prefetched){ S.prefetched=true; setTimeout(()=>{ speech.prefetch(['네.', ...warnClips()], 3); speech.prefetch(FIXED); }, 1500); }   /* 경고 문장 먼저, 3개씩 동시에 */ };
   ws.onclose = () => { if(window.SayEyeTactile) window.SayEyeTactile.connectionLost(); S.wsOk=false; setConn(false);
                        /* 끊기면 바로(0.3초, 거듭 끊기면 최대 3초) 다시 붙는다. 카메라는 그대로. 5초 넘게 못 붙을 때만 말한다 */
                        if(S.running && !S.dropT) S.dropT=setTimeout(()=>{ S.dropT=null; if(!S.wsOk && S.running){ S.dropSaid=true; say('서버와 연결이 끊겼어요. 다시 연결하는 중이에요.'); } }, 5000);
