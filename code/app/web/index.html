@@ -209,7 +209,7 @@
 const $ = (s) => document.querySelector(s);
 /* 이 폰의 사용자 번호: 처음 열 때 한 번 만들어 계속 쓴다 → 서버가 사람마다 판단 · 보호자 · 알림 · 설정을 따로 둔다 */
 const UID = (()=>{ try{ let u=localStorage.getItem('sayeye-uid'); if(!u){ u=(crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36)+Math.random().toString(36).slice(2))).replace(/[^A-Za-z0-9_-]/g,''); localStorage.setItem('sayeye-uid',u); } return u; }catch(e){ return 'tmp'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); } })();
-const S = {showBoxes:true /* 검출 상자 (11/24 밤 사용자: 다시 넣어 달라) */, showCorridor:false /* 보행 통로 칸 (끔) */, showPath:false /* 걷는 방향 화살표 (11/24 사용자: 빼 달라고 함) */, ws:null, running:false, mode:'phone', stream:null, timer:null, rate:1.1, vol:1, guide:true, beep:true, vib:true, fall:true, indoor:false, saver:false, auto:true, autoIndoor:true, home:null, fix:null, lastFrame:0, lastTouch:0, shareOn:false, stallSaid:false,
+const S = {showBoxes:/[?&]boxes=1/.test(location.search) /* 검출 상자: 보행자 화면에선 끔(11/29 사용자). 점검할 땐 주소 끝에 ?boxes=1 · 개발자 화면(/dev)은 늘 보임 */, showCorridor:false /* 보행 통로 칸 (끔) */, showPath:false /* 걷는 방향 화살표 (11/24 사용자: 빼 달라고 함) */, ws:null, running:false, mode:'phone', stream:null, timer:null, rate:1.1, vol:1, guide:true, beep:true, vib:true, fall:true, indoor:false, saver:false, auto:true, autoIndoor:true, home:null, fix:null, lastFrame:0, lastTouch:0, shareOn:false, stallSaid:false,
            hc:false, prev:true, listen:true, gps:true, dets:null, detsAt:0, wake:null, seen:false, lastWarns:[], wsOk:false,
            spokeReady:false, pending:[], sleeping:false, lastAct:performance.now(),  t0:0, latest:'', flashT:null, geo:null, lastGeo:0, fps:0};
 

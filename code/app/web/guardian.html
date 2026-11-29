@@ -147,7 +147,7 @@ body{-webkit-user-select:auto;user-select:auto}
   </div>
 </div>
 
-<div id="live" hidden><div class="bar2"><span>실시간 영상</span><button class="btn" id="liveClose">닫기</button></div><img id="liveImg" alt="보행자 폰이 지금 보는 화면"><p id="liveMsg">인식한 물체에 상자가 표시돼요.</p></div>
+<div id="live" hidden><div class="bar2"><span>실시간 영상</span><button class="btn" id="liveClose">닫기</button></div><img id="liveImg" alt="보행자 폰이 지금 보는 화면"><p id="liveMsg">보행자 폰이 지금 보는 화면이에요.</p></div>
 
 <script>window.SPLASH_CAPS=["보행자의 위험을", "바로 알리고", "그 순간을 함께 봐요"];</script>
 <script src="splash.js"></script>
@@ -328,7 +328,7 @@ $('#gMsgGo').onclick=()=>{ const t=$('#gMsg').value.trim(); if(!t) return;
   G.ws.send(JSON.stringify({type:'g_msg', text:t})); $('#gMsg').value=''; };
 $('#gMsg').addEventListener('keydown',e=>{ if(e.key==='Enter') $('#gMsgGo').click(); });
 function openLive(){ const im=$('#liveImg'); $('#live').hidden=false; $('#liveMsg').textContent='연결하는 중...';
-  im.onload=()=>{ $('#liveMsg').textContent='인식한 물체에 상자가 표시돼요.'; };
+  im.onload=()=>{ $('#liveMsg').textContent='보행자 폰이 지금 보는 화면이에요.'; };
   im.onerror=()=>{ $('#liveMsg').textContent='영상이 없어요. 보행자가 안내를 시작하면 보여요.'; };
   im.src=`/api/live.mjpg?pin=${P()}&t=${Date.now()}`; }
 $('#liveBtn').onclick=async()=>{ if(await askShare(true)) openLive(); };

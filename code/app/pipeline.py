@@ -198,7 +198,8 @@ class LivePipeline:
 
         self.preview_enabled = False
         self.live_viewers = 0                # 보호자 실시간 영상을 보는 사람 수
-        self.preview_jpeg: bytes | None = None
+        self.preview_jpeg: bytes | None = None        # 개발자 화면용 (인식 박스 그림)
+        self.preview_clean_jpeg: bytes | None = None  # 보호자 실시간 영상용 (박스 없음, 11/29 사용자 요청)
         self._latest, self._evt = None, threading.Event()
         self._stop = threading.Event()
         self._fidx = 0
@@ -267,6 +268,7 @@ class LivePipeline:
                 self._tactile_generation = generation
                 self.last_frame = None
                 self.preview_jpeg = None
+                self.preview_clean_jpeg = None
                 self.buffer = FrameBuffer()
                 self._perc.clear(); self._lag.clear(); self._stamps.clear()
             self._black = float(im[::16, ::16].mean()) < 3.0
@@ -320,12 +322,18 @@ class LivePipeline:
     def _make_preview(self, im, dets=()):
         s = min(1.0, 640 / max(im.shape[:2]))
         small = cv2.resize(im, (round(im.shape[1] * s), round(im.shape[0] * s))) if s < 1 else im.copy()
-        for d in dets:                                   # 보호자 실시간 영상에도 인식 박스를 그린다
-            x1, y1, x2, y2 = (int(v * s) for v in d.box)
-            cv2.rectangle(small, (x1, y1), (x2, y2), (255, 120, 40), 2)
-        ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 72])
-        if ok:
-            self.preview_jpeg = buf.tobytes()
+        q = [cv2.IMWRITE_JPEG_QUALITY, 72]
+        if self.live_viewers > 0:                        # 보호자 실시간 영상: 박스 없이 (11/29)
+            ok, buf = cv2.imencode(".jpg", small, q)
+            if ok:
+                self.preview_clean_jpeg = buf.tobytes()
+        if self.preview_enabled:                         # 개발자 화면(/preview.mjpg): 인식 박스를 그린다
+            for d in dets:
+                x1, y1, x2, y2 = (int(v * s) for v in d.box)
+                cv2.rectangle(small, (x1, y1), (x2, y2), (255, 120, 40), 2)
+            ok, buf = cv2.imencode(".jpg", small, q)
+            if ok:
+                self.preview_jpeg = buf.tobytes()
 
     # ── 경고 / 설명 (runtime/dispatcher.py와 같은 규칙) ───
     def _on_event(self, fr, ev):

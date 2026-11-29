@@ -570,7 +570,7 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
 
     @app.get("/api/live.mjpg")
     async def live(pin: str | None = None):
-        """보호자 실시간 영상 (인식 박스 포함, 약 7 fps). 그 보행자가 공유 중일 때만 (SOS 30분 / 허락 10분 / 13세 미만),
+        """보호자 실시간 영상 (인식 박스 없음 — 11/29, 약 7 fps). 그 보행자가 공유 중일 때만 (SOS 30분 / 허락 10분 / 13세 미만),
         보는 동안 보행자 앱이 '보호자가 보고 있어요'라고 알린다."""
         user = guardian_user(pin)
         need_share(user)
@@ -587,7 +587,7 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
                 while True:
                     if not user.guardian_ok(pin) or not user.alerts.sharing():   # 연결을 끊거나 공유가 끝나면 끊는다
                         break
-                    jpg = pipe.preview_jpeg
+                    jpg = pipe.preview_clean_jpeg
                     if jpg is not None and jpg is not last:
                         last = jpg
                         yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
