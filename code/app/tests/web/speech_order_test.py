@@ -72,8 +72,14 @@ async def main():
     fin = """(t)=>{ const R=window.__rec; const a=[{transcript:t}]; a.isFinal=true; R.onresult({resultIndex:0, results:[a]}); }"""
     await pg.evaluate("()=>{ window.__played=[]; }"); await pg.evaluate(f"({fin})('다시 말해줘')"); await asyncio.sleep(1.5)
     p8a = await pg.evaluate("window.__played"); print('case8a 안 부름', p8a); assert p8a == [], p8a
-    await pg.evaluate(f"({fin})('세이아이')"); await asyncio.sleep(0.2); ear = await pg.evaluate("document.querySelector('#earText').textContent"); print('case8b', ear); assert '말씀' in ear, ear
+    await pg.evaluate(f"({fin})('세이아이')"); await asyncio.sleep(1.2); ear = await pg.evaluate("document.querySelector('#earText').textContent"); print('case8b', ear); assert '말씀' in ear, ear
     await pg.evaluate(f"({fin})('다시 말해줘')"); await asyncio.sleep(2.5); p8b = await pg.evaluate("window.__played"); print('case8b', p8b); assert len(p8b) == 2 and p8b[0] == '네.', p8b
+    # 8d) 부른 뒤 주변 소리 · 말이 들어와도 "네." 는 끊기지 않음
+    await asyncio.sleep(1); await pg.evaluate("Wake.close()"); await pg.evaluate("()=>{ window.__played=[]; }")
+    await pg.evaluate(f"({fin})('세이아이')"); await asyncio.sleep(0.55)
+    await pg.evaluate("""()=>{ const R=window.__rec; const a=[{transcript:'어 그러니까'}]; a.isFinal=false; R.onresult({resultIndex:0, results:[a]}); }"""); await asyncio.sleep(1)
+    p8d = await pg.evaluate("window.__played"); print('case8d', p8d); assert p8d == ['네.'], p8d
+    await pg.evaluate("Wake.close()")
     await pg.evaluate("()=>{ window.__played=[]; }"); await pg.evaluate(f"({fin})('세이 아이 다시 말해줘')"); await asyncio.sleep(2.5)
     p8c = await pg.evaluate("window.__played"); print('case8c', p8c); assert len(p8c) == 1, p8c
     n9 = await pg.evaluate("warnClips().length"); print('case9', n9); assert n9 == 408, n9

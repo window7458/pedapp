@@ -297,7 +297,7 @@ function digitsFromKo(t){
 }
 const speech = (() => {
   let q=[], cur=null, voice=null;
-  const PRI={warn:0,ui:1,tactile:2,desc:3,scene:4}, TTL={warn:2500,ui:9000,tactile:4000,desc:6500,scene:14000};
+  const PRI={warn:0,ack:0,ui:1,tactile:2,desc:3,scene:4}, TTL={warn:2500,ack:3000,ui:9000,tactile:4000,desc:6500,scene:14000};   /* ack = 불렀을 때 "네." */
   const aud = new Audio(), clips = new Map(), WAIT = 2500;
   aud.preload = 'auto';
   const norm = (t) => spokenNums(String(t||'').replace(/\s+/g,' ').trim());
@@ -336,15 +336,15 @@ const speech = (() => {
     q.sort((a,b) => PRI[a.kind]-PRI[b.kind] || (b.prio||1)-(a.prio||1) || a.at-b.at);
     /* 사용자가 말하는 중이면(인식 중간 결과가 방금 들어옴) 긴급(3) 경고 말고는 말이 끝날 때까지 기다린다.
        예전엔 '12시 방향 사람…' 경고가 듣기를 끊어 "511 버스 언제 와"가 중간에 잘렸다. */
-    if(q[0].kind!=='warn' && Wake.free() && ears.talking()){ setTimeout(pump, 250); return; }   /* 11/29: 경고는 절대 기다리지 않는다 (길거리 소리를 '말하는 중'으로 오해해 경고가 밀리고 버려졌다) */
+    if(q[0].kind!=='warn' && q[0].kind!=='ack' && Wake.free() && ears.talking()){ setTimeout(pump, 250); return; }   /* 11/29: 경고는 절대 기다리지 않는다 (길거리 소리를 '말하는 중'으로 오해해 경고가 밀리고 버려졌다) */
     const it=q.shift(); cur=it;
     ears.pause();                                   // 내 목소리를 명령으로 알아듣지 않게, 말하는 동안은 듣기를 멈춘다
     const done=(ok=true)=>{ if(cur===it){ lastSaid={text:it.text, at:performance.now()}; cur=null; setTimeout(pump,40);
       if(it.hooks && it.hooks.onDone)it.hooks.onDone(ok);
     } };
     /* 경고는 늦으면 의미가 없어 2.5초까지만 (효과음 · 진동은 이미 나감), 나머지는 구글 음성이 올 때까지 10초(묘사 15초) 기다린다 */
-    let url = await Promise.race([fetchClip(it.text), new Promise(r=>setTimeout(()=>r(null), it.kind==='warn' ? WAIT : it.kind==='desc'||it.kind==='scene' ? 15000 : 10000))]);
-    if(!url && cur===it && it.kind!=='warn'){ clips.delete(norm(it.text)); url = await Promise.race([fetchClip(it.text), new Promise(r=>setTimeout(()=>r(null), 6000))]); }   /* 한 번 더 */
+    let url = await Promise.race([fetchClip(it.text), new Promise(r=>setTimeout(()=>r(null), it.kind==='warn'||it.kind==='ack' ? WAIT : it.kind==='desc'||it.kind==='scene' ? 15000 : 10000))]);
+    if(!url && cur===it && it.kind!=='warn' && it.kind!=='ack'){ clips.delete(norm(it.text)); url = await Promise.race([fetchClip(it.text), new Promise(r=>setTimeout(()=>r(null), 6000))]); }   /* 한 번 더 */
     if(cur!==it) return;                            // 기다리는 사이 더 급한 경고가 끼어듦
     if(url){
       aud.src=url; aud.playbackRate=Math.max(.6, Math.min(1.8, S.rate/1.1)); aud.volume=S.vol;
@@ -361,8 +361,8 @@ const speech = (() => {
   function dropTactile(){ q=q.filter(i=>i.kind!=='tactile'); if(cur && cur.kind==='tactile'){ cur=null; cancelNow(); setTimeout(pump,40); } }
   /* 끼어들기: 사용자가 말을 시작하면 지금 말하던 안내 · 대답 · 설명을 멈추고 줄도 비운다. 위험(3) 경고만 그대로 */
   function bargeIn(){
-    q=q.filter(i=>i.kind==='warn');                 /* 11/29: 경고는 끊지도 버리지도 않는다 (대답 · 안내 · 설명만) */
-    if(cur && cur.kind!=='warn'){ lastSaid={text:cur.text, at:performance.now()}; cur=null; cancelNow(); setTimeout(pump,40); return true; }
+    q=q.filter(i=>i.kind==='warn' || i.kind==='ack');   /* 11/29: 경고 · "네." 는 끊지도 버리지도 않는다 (대답 · 안내 · 설명만) */
+    if(cur && cur.kind!=='warn' && cur.kind!=='ack'){ lastSaid={text:cur.text, at:performance.now()}; cur=null; cancelNow(); setTimeout(pump,40); return true; }
     return false;
   }
   let lastSaid={text:'', at:0};
@@ -551,7 +551,9 @@ const Wake={until:0, WINDOW:8000,
   open(){ return performance.now()<this.until; },
   free(){ return this.open() || (VS.on && VS.step<VS_STEPS.length) || !!Ask.kind || performance.now()<(S.sceneUntil||0); },
   arm(){ const was=this.open(); this.until=performance.now()+this.WINDOW;
-    if(!was){ beep('listen'); try{ navigator.vibrate && navigator.vibrate(40); }catch(e){} $('#earText').textContent='네, 말씀하세요'; } },
+    if(!was){ this.cmd=false; speech.bargeIn(); try{ navigator.vibrate && navigator.vibrate(40); }catch(e){} $('#earText').textContent='네, 말씀하세요';
+      /* "네." 를 바로 말한다 (11/29 사용자: 띠링 말고 목소리로). 명령까지 이어 말하는 중이면 말하지 않음 — 0.5초 기다려 확인 */
+      clearTimeout(this.ackT); this.ackT=setTimeout(()=>{ if(this.open() && !this.cmd){ speech.push('ack','네.'); this.until=performance.now()+this.WINDOW; } }, 500); } },
   close(){ this.until=0; },
   /* 들은 말 후보 → 명령으로 볼 후보(부르는 말은 뺌), 아니면 null (앱에게 한 말이 아님) */
   gate(alts, final=true){
@@ -559,7 +561,7 @@ const Wake={until:0, WINDOW:8000,
     if(alts.some(a=>{ WAKE_RE.lastIndex=0; return WAKE_RE.test(a); })){
       this.arm();
       const rest=alts.map(a=>a.replace(WAKE_RE,' ').replace(/^[\s,.!?~]*(야|아)?[\s,.!?~]+/,'').trim()).filter(a=>a.replace(/[\s.,!?~]/g,'').length>0);
-      if(final && !rest.length){ say('네.'); this.until=performance.now()+this.WINDOW; }   /* "세이아이"만 부르면 "네." 하고 대답 (11/29 사용자). 명령까지 같이 말하면 바로 실행 */
+      if(rest.length) this.cmd=true;               /* 명령까지 같이 말함 → "네." 없이 바로 실행 */
       return rest.length ? rest : null;
     }
     if(this.free()) return alts;
