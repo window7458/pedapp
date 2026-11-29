@@ -28,9 +28,9 @@ if (-not $haveModel) {
 $image = "$Region-docker.pkg.dev/$Project/sayeye/sayeye-scene:latest"
 if (-not $SkipBuild) { gcloud builds submit scene_server --tag $image --machine-type e2-highcpu-8 --timeout 3600s }
 
-# 2) 배포 — 공개하지 않음(IAM 호출 검사 켜 둠). 메모리 32 GB · CPU 8 (L4 최대, 11/29 늘림), 모델은 버킷을 /data 에 붙여 읽음
+# 2) 배포 — 공개하지 않음(IAM 호출 검사 켜 둠). 메모리 16 GB (L4 최소 — 싱가포르 한도 40 GB 라 앱 서버 16 GB 와 같이 쓰려면 더 못 늘림), 모델은 버킷을 /data 에 붙여 읽음
 gcloud run deploy $Name --image $image --region $Region `
-  --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --cpu 8 --memory 32Gi --no-cpu-throttling `
+  --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --cpu 4 --memory 16Gi --no-cpu-throttling `
   --min-instances 0 --max-instances 1 --concurrency 8 --timeout 600 --port 8080 --invoker-iam-check `
   --add-volume "name=data,type=cloud-storage,bucket=$bucket,readonly=true" --add-volume-mount "volume=data,mount-path=/data" `
   --update-env-vars "MODEL_PATH=/data/models/Qwen3.5-9B"
