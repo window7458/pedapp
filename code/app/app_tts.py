@@ -88,6 +88,20 @@ class AppTTS:
         self.token = _Token()
         self.inflight: dict[str, asyncio.Future] = {}
         self.ok = os.environ.get("TTS_OFF") != "1"
+        self.mem: dict[str, bytes] = {}         # 자주 쓰는 음성은 메모리에 (버킷에서 처음 읽는 데 0.9초 걸렸다, 11/29)
+        self.MEM_MAX = 3000                     # 경고 문장 약 550개 · 개당 3~8 KB → 수 MB
+
+    async def get_bytes(self, text: str) -> bytes | None:
+        """/api/tts 가 쓴다: 메모리에 있으면 바로, 없으면 파일(버킷)에서 읽어 메모리에 둔다."""
+        p = await self.get(text)
+        if p is None:
+            return None
+        b = self.mem.get(p.name)
+        if b is None:
+            b = await asyncio.to_thread(p.read_bytes)
+            if b and len(self.mem) < self.MEM_MAX:
+                self.mem[p.name] = b
+        return b or None
 
     def _key(self, spoken: str) -> Path:
         k = hashlib.sha256(json.dumps([self.voice, self.rate, spoken], ensure_ascii=False).encode()).hexdigest()[:24]
@@ -129,9 +143,15 @@ class AppTTS:
         for s in sentences:
             if not self.ok:
                 return
-            if self._key(self.speak_text(s)).is_file():
+            p = self._key(self.speak_text(s))
+            if p.is_file():
+                if p.name not in self.mem:          # 이미 있는 문장은 메모리로만 올림 (첫 경고가 버킷을 기다리지 않게)
+                    try:
+                        self.mem[p.name] = await asyncio.to_thread(p.read_bytes)
+                    except OSError:
+                        pass
                 continue
-            if await self.get(s) is not None:
+            if await self.get_bytes(s) is not None:
                 made += 1
             await asyncio.sleep(gap_s)
         if made:

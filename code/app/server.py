@@ -663,10 +663,10 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
     @app.get("/api/tts")
     async def api_tts(t: str):
         """앱이 말할 문장 → 자연스러운 음성(MP3). 모두가 같이 쓰는 저장본. 실패하면 앱이 폰 기본 음성으로 말한다."""
-        p = await tts.get(t)
-        if p is None:
+        b = await tts.get_bytes(t)
+        if b is None:
             raise HTTPException(503, "음성을 만들 수 없어요")
-        return FileResponse(p, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+        return Response(b, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     @app.get("/api/stt")
     async def api_stt_state():

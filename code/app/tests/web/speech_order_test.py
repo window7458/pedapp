@@ -38,10 +38,10 @@ async def main():
     # 3) 사용자가 말하는 중(중간 결과) 보통 경고 → 말 끝날 때까지 기다림
     await pg.evaluate("""()=>{ window.__played=[]; const R=window.__rec;
       const res=(t,fin)=>{ const a=[{transcript:t}]; a.isFinal=fin; return a; };
-      R.onresult({resultIndex:0, results:[res('511 버스',false)]});
+      R.onresult({resultIndex:0, results:[res('세이아이 511 버스',false)]});
       window.__insight.handle({type:'warn', text:'12시 방향, 사람에 유의하세요.', prio:1});
       setTimeout(()=>{ window.__t1=window.__played.length; R.onresult({resultIndex:0, results:[res('511 버스 언제 와',true)]}); }, 1000); }""")
-    await asyncio.sleep(3); print('case3 played-before-final:', await pg.evaluate("window.__t1"), await pg.evaluate("window.__played"))
+    await asyncio.sleep(3); t1 = await pg.evaluate("window.__t1"); print('case3 played-before-final:', t1, await pg.evaluate("window.__played")); assert t1 >= 1, t1
     # 4) 버스 물을 때: 대답 끝까지 경고 안 함, 끝난 뒤엔 다시 경고
     await pg.route('**/api/bus*', lambda r: r.fulfill(status=200, content_type='application/json', body='{"sentence":"511번 버스는 3분 뒤에 와요. 두 정거장 전이에요."}'))
     await pg.evaluate("()=>{ window.__played=[]; window.__insight.S.geo={latitude:37.45,longitude:126.65,accuracy:10}; window.__insight.handleSpeech(['511 버스 언제 와']); setTimeout(()=>window.__insight.handle({type:'warn', text:'12시 방향, 사람에 유의하세요.', prio:1}), 800); }")
@@ -51,9 +51,14 @@ async def main():
     await pg.evaluate("()=>window.__insight.handle({type:'warn', text:'1시 방향, 자전거에 유의하세요.', prio:1})")
     await asyncio.sleep(2); print('case4', await pg.evaluate("window.__played"))
     #print('dbg', await pg.evaluate("({latest: window.__insight.S.latest, info: INFO.on, talking: ears.talking(), mode: ears.mode(), busy: speech.busy(), idle: speech.idle()})"))
+    await asyncio.sleep(1.6); await pg.evaluate("Wake.close()")
+    # 5a) 부르지 않은 말(옆 사람 · 길거리 소리) → 대답을 끊지 않음
+    await pg.evaluate("""()=>{ window.__played=[]; say('지하철은 3분 뒤에 도착해요.');
+      setTimeout(()=>{ const R=window.__rec; const a=[{transcript:'인하대역 가자'}]; a.isFinal=false; R.onresult({resultIndex:0, results:[a]}); }, 300); }""")
+    await asyncio.sleep(2); p5a = await pg.evaluate("window.__played"); print('case5a', p5a); assert p5a == ['지하철은 3분 뒤에 도착해요.'], p5a
     # 5) 끼어들기: 긴 대답 중 사용자가 다른 말을 시작 → 대답을 멈춤
     await pg.evaluate("""()=>{ window.__played=[]; say('지하철은 3분 뒤에 도착하고 그다음 열차는 12분 뒤에 도착해요. 엘리베이터는 2번 출구에 있어요.');
-      setTimeout(()=>{ const R=window.__rec; const a=[{transcript:'인하대역 가자'}]; a.isFinal=false; R.onresult({resultIndex:0, results:[a]}); }, 600); }""")
+      setTimeout(()=>{ const R=window.__rec; const a=[{transcript:'세이아이 인하대역 가자'}]; a.isFinal=false; R.onresult({resultIndex:0, results:[a]}); }, 600); }""")
     await asyncio.sleep(1.5); p5 = await pg.evaluate("window.__played"); print('case5', p5); assert p5 and p5[0].startswith('[끊김]'), p5
     await asyncio.sleep(1.6)   # 5번의 '사용자가 말하는 중' 상태가 끝나기를 기다림
     # 6) 메아리: 앱이 하는 말이 마이크로 다시 들어옴 → 멈추지 않음
@@ -63,5 +68,15 @@ async def main():
     # 7) 짧은 경고: 위험 "멈추세요. 1시 킥보드." · 화면 큰 글씨 '멈추세요'
     await pg.evaluate("()=>{ window.__played=[]; window.__insight.handle({type:'warn', text:'1시 방향, 킥보드에 유의하세요.', prio:3}); }")
     await asyncio.sleep(1.2); print('case7', await pg.evaluate("window.__played"), await pg.evaluate("document.querySelector('#sayH').textContent + ' / ' + document.querySelector('#sayP').textContent"))
+    await asyncio.sleep(1.6); await pg.evaluate("Wake.close()")
+    fin = """(t)=>{ const R=window.__rec; const a=[{transcript:t}]; a.isFinal=true; R.onresult({resultIndex:0, results:[a]}); }"""
+    await pg.evaluate("()=>{ window.__played=[]; }"); await pg.evaluate(f"({fin})('다시 말해줘')"); await asyncio.sleep(1.5)
+    p8a = await pg.evaluate("window.__played"); print('case8a 안 부름', p8a); assert p8a == [], p8a
+    await pg.evaluate(f"({fin})('세이아이')"); await asyncio.sleep(0.2); ear = await pg.evaluate("document.querySelector('#earText').textContent"); print('case8b', ear); assert '말씀' in ear, ear
+    await pg.evaluate(f"({fin})('다시 말해줘')"); await asyncio.sleep(2.5); p8b = await pg.evaluate("window.__played"); print('case8b', p8b); assert len(p8b) == 1, p8b
+    await pg.evaluate("()=>{ window.__played=[]; }"); await pg.evaluate(f"({fin})('세이 아이 다시 말해줘')"); await asyncio.sleep(2.5)
+    p8c = await pg.evaluate("window.__played"); print('case8c', p8c); assert len(p8c) == 1, p8c
+    n9 = await pg.evaluate("warnClips().length"); print('case9', n9); assert n9 == 408, n9
+    print('speech order ok')
     await b.close()
 asyncio.run(main())

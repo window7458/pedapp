@@ -12,8 +12,10 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import traceback
 from pathlib import Path
@@ -214,6 +216,20 @@ class NavTrigger:
             imgsz = 640 if dev == "cpu" else 960            # 원본 기본 960. 노트북 CPU 에서는 640 이어야 실시간에 가깝다
         self.log = log
         self.p = Pipeline(str(weights), device=dev, camera_mode="egocentric", imgsz=imgsz, crop=crop)
+        # ── 빠르게 (11/29, 트리거 규칙 코드는 그대로) ──
+        # 서버 측정: 한 장 약 137 ms 중 대부분이 CPU 의 움직임 계산(영상 움직임 56 ms + 바닥 흐름 Farneback 44 ms, 이 PC 기준).
+        # ① 바닥 흐름은 사진만 있으면 되므로 YOLO · 영상 움직임과 동시에 따로 돌린다 (결과 · 순서는 같음). NAV_PAR_FLOW=0 이면 끔
+        # ② 원본이 OpenCV 를 1스레드로 묶어 둔 것을 서버 CPU 에 맞게 늘린다 (영상 움직임 56 → 29 ms). CV_THREADS
+        # ③ GPU 에서는 YOLO 를 fp16 으로 (ultralytics half). YOLO_HALF=0 이면 끔
+        self._sf_pool = ThreadPoolExecutor(1, thread_name_prefix="surfaceflow") if os.environ.get("NAV_PAR_FLOW", "1") != "0" else None
+        try:
+            import cv2
+            cv2.setNumThreads(int(os.environ.get("CV_THREADS", "3")))
+        except Exception:
+            pass
+        ov = getattr(getattr(self.p, "custom", None), "overrides", None)
+        if dev != "cpu" and isinstance(ov, dict) and os.environ.get("YOLO_HALF", "1") != "0":
+            ov["half"] = True
         _install_imu_hooks()
         self._cap_ms = None          # 이번 프레임을 폰이 찍은 시각(폰 시계 ms). 없으면 서버 시계
         self._cap0 = None
@@ -328,6 +344,10 @@ class NavTrigger:
                 t = self._last_t + 1e-3
             self._last_t = t
             self.preview_overlay = None
+            sf, fut = self.p.surfaceflow, None
+            if self._sf_pool is not None:
+                fut = self._sf_pool.submit(type(sf).step, sf, image)   # 바닥 흐름을 미리 따로 시작
+                sf.step = lambda _img, _f=fut: _f.result()             # 원본 step 이 부르면 그 결과를 받음
             try:
                 events, debug = self.p.step(image, fidx, t)
             except Exception:
@@ -336,6 +356,13 @@ class NavTrigger:
                     self.log("[nav] 오류\n" + traceback.format_exc())
                 self._pending = []
                 return []
+            finally:
+                if fut is not None:
+                    try:
+                        fut.result()                      # 다음 장 전에 끝나 있어야 순서가 맞다
+                    except Exception:
+                        pass
+                    sf.__dict__.pop("step", None)
             try:                                          # ③ 계단 따로 알림 (트리거의 '장애물' 경고와 겹치지 않게)
                 hz = float(debug.get("context", {}).get("horizon") or 0) or None
                 st = self.stairs.update(t, debug.get("detections", []), image.shape[1], image.shape[0], hz)
@@ -350,6 +377,7 @@ class NavTrigger:
             self._set_preview_overlay(debug, image.shape[1], image.shape[0])
             self.info = {"imgsz": self.imgsz, "crop": self.crop,
                          "ms": round(debug.get("processing_s", 0) * 1000, 1),
+                         "stage": {k: round(v, 1) for k, v in (debug.get("stage_ms") or {}).items()},   # 어디서 느린지 (11/29)
                          "walk": round(float(debug.get("ego", {}).get("walk_mps") or 0), 2),
                          "cam_ok": bool(debug.get("camera", {}).get("camera_ok"))}
             if _IMU_NOW:
