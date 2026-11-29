@@ -12,6 +12,16 @@ window.SayEyeSensors = (() => {
     const a = e.acceleration || {}, g = e.accelerationIncludingGravity || {}, w = e.rotationRate || {};
     push(B.motion, [Date.now(), r(a.x), r(a.y), r(a.z), r(g.x), r(g.y), r(g.z), r(w.alpha), r(w.beta), r(w.gamma)]);
     st.nMotion++; st.motion = 'on';
+    if (g.x != null) { const t = performance.now(); W.push([t, Math.hypot(g.x, g.y, g.z || 0)]); while (W.length && t - W[0][0] > 2500) W.shift(); }
+  }
+  /* 11/29: 걷는 중인지 (길 안내 '왼쪽/오른쪽으로 가야 해요'는 걸을 때만). 실내 GPS 는 서 있어도 수 m씩 튀어서 못 믿는다.
+     중력 포함 가속도 크기가 2.5초 동안 출렁이는 정도: 걸을 때 표준편차 약 1.5~3 m/s², 서 있거나 손에 들고 가만히 0.1~0.5.
+     센서가 없으면 null (그때는 GPS 속도로 판단) */
+  const W = [];
+  function walking() {
+    if (st.motion !== 'on' || W.length < 25 || performance.now() - W[W.length - 1][0] > 1000) return null;
+    const v = W.map(w => w[1]), m = v.reduce((a, b) => a + b, 0) / v.length;
+    return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length) > 0.9;
   }
   function onOrient(e) {
     const heading = e.webkitCompassHeading !== undefined ? e.webkitCompassHeading : (e.absolute ? (360 - e.alpha) % 360 : null);
@@ -81,5 +91,5 @@ window.SayEyeSensors = (() => {
     setInterval(badge, 500);
     badge();
   }
-  return { start, askMotion, status: st };
+  return { start, askMotion, status: st, walking };
 })();
