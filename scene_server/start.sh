@@ -7,6 +7,7 @@
 # 11/29 고침 — "풍경 서버 준비 중" 이 끝나지 않던 것:
 #   · L4(24 GB)에서 모델이 17.6 GB 를 차지해, 비율 0.90 이면 KV 캐시가 0.32 GB 만 남는다 → 길이 8192 에 필요한 0.35 GB 가 모자라
 #     vLLM 이 매번 꺼졌다(11/29 하루 6번). Whisper 는 CPU 라 GPU 엔 vLLM 하나뿐 → 비율 0.95, 동시 요청 4.
+#   · 더 넉넉하게: 먼저 FP8 로 올린다(무게 절반 → KV 캐시 약 9 GB). FP8 이 안 되면 bf16(0.95) → 길이 4096 순서로. VLM_FP8=0 이면 bf16 부터.
 #   · runai streamer 는 빠르지 않았다(326초 vs 기본 296초). 실패하면 처음부터 다시 읽어 시간만 두 배 → 기본은 안 씀(STREAMER=1 로 켬).
 #   · 그래도 실패하면 길이를 4096 으로 줄여 한 번 더. 그마저 실패하면 컨테이너를 끝내서 Cloud Run 이 새로 띄우게 한다
 #     (살아만 있고 묘사를 못 하는 서버가 GPU 를 잡고 "준비 중" 만 말하지 않도록).
@@ -28,6 +29,12 @@ MAIN=$$
     echo "[start] 모델 읽기: runai_streamer (동시 ${STREAMER_CONCURRENCY:-16})"
     serve --load-format runai_streamer \
       --model-loader-extra-config "{\"concurrency\":${STREAMER_CONCURRENCY:-16},\"memory_limit\":${STREAMER_MEM:-4294967296}}"
+  elif [ "${VLM_FP8:-1}" != "0" ]; then
+    # FP8: 읽으면서 무게를 8비트로 줄여 GPU 에 올린다 (L4 는 FP8 지원). 17.6 GB → 약 10 GB, KV 캐시가 약 9 GB 로 넉넉해진다
+    echo "[start] 모델 읽기: 기본 방식 + FP8"
+    serve --quantization fp8 --gpu-memory-utilization "${VLM_GPU_UTIL_FP8:-0.92}"
+    echo "[start] FP8 로 꺼짐 → bf16 으로 다시 ($(( $(date +%s) - T0 ))초)"
+    serve
   else
     echo "[start] 모델 읽기: 기본 방식"
     serve
