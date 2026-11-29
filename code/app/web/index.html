@@ -1268,7 +1268,8 @@ async function sceneAsk(text, withImage){   /* 새로 묘사할 때만 사진을
     if(withImage){ const img=await grabFrame(); if(img) fd.append('image', img, 'frame.jpg'); }
     const r=await fetch('/api/scene', {method:'POST', body:fd});
     clearTimeout(slow);
-    if(!r.ok){ S.sceneUntil=0; say(r.status===503 ? '주변 설명은 아직 준비 중이에요. 잠시 뒤에 다시 말해 주세요.' : '주변 설명을 받지 못했어요.'); return; }
+    if(!r.ok){ S.sceneUntil=0; let d=''; try{ d=String((await r.json()).detail||'').replace(/\s*\([^)]*\)\s*$/,''); }catch(e){}
+      say(r.status===503 ? (/켜지 못했/.test(d) ? d : '주변 설명은 아직 준비 중이에요. 처음 켜는 데 6~7분쯤 걸려요. 잠시 뒤에 다시 말해 주세요.') : '주변 설명을 받지 못했어요.'); return; }
     const j=await r.json();
     if(j.intent==='stop'){ speech.stopDesc(); S.sceneUntil=0; return; }
     if(j.answer){ S.latest=j.answer; speech.push('desc', j.answer); S.sceneUntil=performance.now()+60000; calmView(); }

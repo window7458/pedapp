@@ -416,6 +416,8 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
                 req = urllib.request.Request(scene_url + "/api/health", headers=scene_headers())
                 with urllib.request.urlopen(req, timeout=600) as r:
                     shared["scene_ready"] = json.loads(r.read() or b"{}").get("vlm", True)
+                if shared["scene_ready"]:
+                    shared.pop("scene_down_since", None)
             except Exception as e:
                 shared["scene_ready"] = False
                 print(f"[풍경 서버] 깨우기 실패: {e!r}")
@@ -686,6 +688,15 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
         except Exception as e:
             raise HTTPException(503, f"음성 인식 실패 ({type(e).__name__})")
 
+    def scene_fail(why):
+        """풍경 서버가 답을 못 할 때. 처음 실패한 뒤 12분이 지나도 그대로면 "준비 중" 대신 못 켰다고 말한다 (11/29: 끝없이 "준비 중")."""
+        now = time.time()
+        since = shared.setdefault("scene_down_since", now)
+        asyncio.get_running_loop().create_task(wake_scene(force=True))
+        if now - since > 720:
+            raise HTTPException(503, f"주변 설명 서버를 켜지 못했어요. 지금은 쓸 수 없어요. 경고와 길 안내는 그대로 돼요 ({why})")
+        raise HTTPException(503, f"풍경 서버가 준비 중이에요. 처음 켜는 데 6~7분쯤 걸려요 ({why})")
+
     @app.post("/api/scene")
     async def api_scene(request: Request):
         """"주변 설명해줘" — 보행자 폰이 알아들은 말 + 그 순간 사진을 보내면 풍경 서버(SJ 말로 듣는 풍경)의 /api/text 로 넘긴다.
@@ -708,11 +719,10 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
                 r = await cl.post(scene_url + "/api/text", headers=await asyncio.to_thread(scene_headers),
                                   data={"session": sid, "text": text, "want_image": "false"}, files=files or None)
         except Exception as e:
-            asyncio.get_running_loop().create_task(wake_scene(force=True))
-            raise HTTPException(503, f"풍경 서버가 준비 중이에요 ({type(e).__name__})")
+            scene_fail(f"{type(e).__name__}")
         if r.status_code != 200:
-            asyncio.get_running_loop().create_task(wake_scene(force=True))
-            raise HTTPException(503, f"풍경 서버가 준비 중이에요 ({r.status_code})")
+            scene_fail(str(r.status_code))
+        shared.pop("scene_down_since", None)
         j = r.json()
         return {"answer": j.get("answer") or "", "intent": (j.get("intent") or {}).get("intent"),
                 "level": j.get("level"), "timing": j.get("timing")}
