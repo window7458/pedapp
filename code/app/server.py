@@ -697,6 +697,16 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
             raise HTTPException(503, f"주변 설명 서버를 켜지 못했어요. 지금은 쓸 수 없어요. 경고와 길 안내는 그대로 돼요 ({why})")
         raise HTTPException(503, f"풍경 서버가 준비 중이에요. 처음 켜는 데 6~7분쯤 걸려요 ({why})")
 
+    def short_answer(ans: str, asked: str) -> str:
+        """11/29 사용자: 설명이 너무 길다 → "자세히 · 더 · 전부" 라고 묻지 않으면 앞 두 문장(최대 120자)만. 풍경 서버 코드는 그대로."""
+        if re.search(r"자세히|자세하게|더 말해|더 알려|전부|다 말해|길게", asked):
+            return ans
+        parts = re.split(r"(?<=[.!?요다])\s+", ans.strip())
+        out = " ".join(parts[:2]).strip()
+        if len(out) > 120:
+            out = out[:120].rsplit(" ", 1)[0].rstrip(",") + "."
+        return out
+
     @app.post("/api/scene")
     async def api_scene(request: Request):
         """"주변 설명해줘" — 보행자 폰이 알아들은 말 + 그 순간 사진을 보내면 풍경 서버(SJ 말로 듣는 풍경)의 /api/text 로 넘긴다.
@@ -724,7 +734,7 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
             scene_fail(str(r.status_code))
         shared.pop("scene_down_since", None)
         j = r.json()
-        return {"answer": j.get("answer") or "", "intent": (j.get("intent") or {}).get("intent"),
+        return {"answer": short_answer(j.get("answer") or "", text), "intent": (j.get("intent") or {}).get("intent"),
                 "level": j.get("level"), "timing": j.get("timing")}
 
     @app.get("/api/nav")
