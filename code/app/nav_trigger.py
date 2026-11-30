@@ -220,6 +220,47 @@ def _guard_walking_direction():
     wd.recover_direction = recover_direction
 
 
+class LightSay:
+    """11/30 실사용: "신호등이 가깝거나 멀어도 인식 자체가 안 됨". 팀 LightRule 은 색이 '바뀌는 순간'만 알려서,
+    이미 빨간불(초록불)인 신호등 앞에 서면 아무 말도 없었다. 같은 신호등 색이 안정적으로 보이면(LightRule 의 initial · unchanged)
+    정면 쪽 신호등만 지금 색을 한 번 알린다. 같은 색은 25초, 무엇이든 10초 간격."""
+    COLOR_COOL, ANY_COOL, BAND = 25.0, 10.0, (0.2, 0.8)
+    SAY = {"red": "앞 신호등 빨간불이에요.", "green": "앞 신호등 초록불이에요."}
+
+    def __init__(self):
+        self.said, self.any_t = {}, -1e9
+
+    def step(self, t, events, diags, W):
+        if any(str(e.get("event", "")).startswith("light_") for e in events):
+            self.any_t = t                               # 바뀐 순간을 이미 말함
+            for e in events:
+                if str(e.get("event", "")).startswith("light_") and e.get("color"):
+                    self.said[e["color"]] = t
+            return []
+        if t - self.any_t < self.ANY_COOL:
+            return []
+        best = None
+        for d in diags or []:
+            c = d.get("color")
+            if c not in self.SAY or d.get("reason") not in ("initial_color", "unchanged_color") or not d.get("box"):
+                continue
+            x1, _, x2, _ = d["box"]
+            cx = (x1 + x2) / 2 / max(1.0, W)
+            if not (self.BAND[0] <= cx <= self.BAND[1]):
+                continue
+            if t - self.said.get(c, -1e9) < self.COLOR_COOL:
+                continue
+            area = (x2 - x1) * (d["box"][3] - d["box"][1])
+            if best is None or area > best[0]:
+                best = (area, d, c)
+        if best is None:
+            return []
+        _, d, c = best
+        self.said[c], self.any_t = t, t
+        return [{"event": "light_state", "class": "traffic_light", "class_id": 9, "track_id": d.get("track_id"),
+                 "box": list(d["box"]), "color": c, "message": self.SAY[c]}]
+
+
 class Escalate:
     """11/29 사용자: "한 번 주의 줬는데도 안 피하고 위험할 만큼 가까이 다가가면 알림을 또 띄워야 한다".
     팀 트리거는 한 물체에 한 번만 경고하고, 'urgent'(위험)는 갑자기 끼어듦 한 경우뿐이라 아무리 가까워도 위험이 안 떴다.
@@ -346,6 +387,7 @@ class NavTrigger:
         self.stairs = StairsWatch()
         self._stairs_t = -1e9
         self.escalate = Escalate()
+        self.lightsay = LightSay()
         self._lock = threading.Lock()
         self.preview_overlay = None
         self.info = {"imgsz": imgsz, "crop": crop}
@@ -455,6 +497,10 @@ class NavTrigger:
             try:                                          # ④ 주의 준 물체가 위험 거리까지 오면 위험으로 한 번 더 (11/29)
                 ctx = debug.get("context", {}) or {}
                 events = events + self.escalate.step(t, events, debug.get("detections", []), image.shape[1], image.shape[0], ctx.get("focal_px"))
+            except Exception:
+                pass
+            try:                                          # ⑤ 신호등 지금 색 (바뀔 때만 말하던 것 보완, 11/30)
+                events = events + self.lightsay.step(t, events, debug.get("light_decisions", []), image.shape[1])
             except Exception:
                 pass
             self._pending = events
