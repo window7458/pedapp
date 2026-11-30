@@ -113,7 +113,7 @@ class SingleModelCore:
         events+=self.lights.step(f);self.lights.prune(f['time_s'])
         for e in events:
             if e['event'].startswith('light_'):
-                e['message']='신호가 초록불로 바뀌었습니다.' if e['color']=='green' else '신호가 빨간불로 바뀌었습니다.'
+                e['message']='신호가 초록불로 바뀌었어요. 주위를 살피고 건너세요.' if e['color']=='green' else '신호가 빨간불로 바뀌었어요. 멈추세요.'
             else:
                 label={0:'사람',1:'자전거',2:'킥보드',3:'오토바이',7:'장애물',8:'장애물'}.get(e['class_id'],'차량')
                 e['message']=f"{e['clock']}시 방향, {label}에 유의하세요."

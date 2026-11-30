@@ -147,7 +147,7 @@ def _scenario(e: dict) -> str:
 def _prio(e: dict) -> int:
     """폰 화면 단계: 3 빨강(위험) · 2 노랑(주의) · 1 안내만. 트리거의 priority 를 그대로 옮긴다."""
     if e["event"].startswith("light_"):
-        return 1
+        return 2 if e.get("color") == "red" else 1     # 빨간불 = 멈추세요 (주의, 화면 노랑 · 진동)
     if e.get("priority") == "urgent":
         return 3
     return 2
@@ -225,7 +225,8 @@ class LightSay:
     이미 빨간불(초록불)인 신호등 앞에 서면 아무 말도 없었다. 같은 신호등 색이 안정적으로 보이면(LightRule 의 initial · unchanged)
     정면 쪽 신호등만 지금 색을 한 번 알린다. 같은 색은 25초, 무엇이든 10초 간격."""
     COLOR_COOL, ANY_COOL, BAND = 25.0, 10.0, (0.2, 0.8)
-    SAY = {"red": "앞 신호등 빨간불이에요.", "green": "앞 신호등 초록불이에요."}
+    # 11/30 사용자: "횡단보도 앞이라는 말을 해줘야 일단 멈춘다" → 정면 보행 신호등 = 횡단보도 앞. 빨간불은 '멈추세요'까지 (주의 단계)
+    SAY = {"red": "횡단보도 앞이에요. 빨간불이니 멈추세요.", "green": "횡단보도 앞이에요. 초록불이에요. 주위를 살피고 건너세요."}
 
     def __init__(self):
         self.said, self.any_t = {}, -1e9

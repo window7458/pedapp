@@ -378,7 +378,7 @@ const speech = (() => {
 const say = (text, kind='ui', prio) => { speech.push(kind, text, prio); };
 /* 짧은 경고 문장 전부 (서버 app_tts.SHORT_SENTENCES 와 같은 순서: 앞쪽 방향부터). 안내를 시작하면 폰에 미리 받아 둔다 →
    처음 보는 경고도 기다림 없이 (11/29 측정: 안 받아 둔 문장은 0.9초, 받아 둔 건 바로) */
-const WARN_LABELS=['사람','장애물', ...['자전거','킥보드','오토바이'].flatMap(v=>['','세워진 ','이동 중인 '].map(p=>p+v)),
+const WARN_LABELS=['사람','다가오는 사람','앞에 가는 사람','장애물', ...['자전거','킥보드','오토바이'].flatMap(v=>['','세워진 ','이동 중인 '].map(p=>p+v)),
                    ...['차량','버스'].flatMap(v=>['','멈춰 있는 ','이동 중인 '].map(p=>p+v))];
 const WARN_CLOCK=[12,1,11,2,10,3,9,4,8,5,7,6];
 function warnClips(){ const out=[]; for(const c of WARN_CLOCK) for(const l of WARN_LABELS){ out.push(`${c}시 ${l} 조심하세요.`, `위험해요. ${c}시 ${l}.`); } return out; }
@@ -610,8 +610,50 @@ function handleSpeech(alts){
     if(inScene && (wake || Wake.open()) && said.length>=2){ beep('listen'); sceneAsk(t, /다시찍|새로찍|사진다시/.test(said)); return 'scene_q'; }   /* "더 자세히" · "간판에 뭐라고 써 있어?" */
     if(wake || Wake.open()) missed=true;
   }
+  if(missed && !Ask.kind){ const g=guessCommand(alts); if(g){ beep('listen'); Wake.close(); askGuess(g); return 'guess'; } }
   if(missed){ say('잘 못 알아들었어요. 세이아이, 하고 시작, 그만, 버스 언제 와처럼 말해 주세요.'); Wake.close(); return 'wake'; }
   return null;
+}
+/* ── 못 알아들은 말 → 비슷한 명령이 있으면 되묻기 (11/30): "전자 불록 찾아" → "점자블록을 찾을까요?" 네 → 실행, 아니요 → 취소.
+     한글을 자모로 풀어 예문과 편집거리로 비교한다. 비슷함 0.6 이상일 때만 묻고, 아니면 예전처럼 "잘 못 알아들었어요". ── */
+const GUESS=[
+  ['tactile_start','점자블록을 찾을까요?',['점자블록','보도블록','점자블록찾아줘','점자블록안내해줘','점자블록어디있어']],
+  ['tactile_stop','점자블록 안내를 끌까요?',['점자블록그만','점자블록안내꺼줘']],
+  ['scene','주변을 설명할까요?',['주변설명해줘','앞에뭐있어','주변알려줘']],
+  ['bus','버스 도착 정보를 알려 드릴까요?',['버스언제와','버스몇분남았어']],
+  ['train','지하철 도착 정보를 알려 드릴까요?',['지하철언제와','열차언제와']],
+  ['elevator','가까운 역 엘리베이터를 찾을까요?',['엘리베이터어디있어','엘리베이터찾아줘']],
+  ['indoor_on','실내 모드를 켤까요?',['실내모드켜줘','실내모드시작']],
+  ['indoor_off','실내 모드를 끌까요?',['실내모드꺼줘','실내모드그만']],
+  ['start','안내를 시작할까요?',['안내시작해줘','시작해줘']],
+  ['stop','안내를 멈출까요?',['안내그만해줘','그만해줘','멈춰줘']],
+  ['nav_stop','길 안내를 멈출까요?',['길안내그만','길안내꺼줘']],
+  ['repeat','방금 한 말을 다시 할까요?',['다시말해줘','방금뭐라고했어']],
+  ['menu','기능 메뉴를 열까요?',['메뉴열어줘','메뉴보여줘']],
+  ['help','사용법을 알려 드릴까요?',['사용법알려줘','도움말']],
+  ['ping','보호자에게 잘 가고 있다고 알릴까요?',['보호자에게알림보내줘','알림보내줘']],
+  ['sos','보호자를 부를까요?',['도와줘','보호자불러줘']],
+  ['busnum','앞에 있는 버스 번호를 읽어 드릴까요?',['버스번호읽어줘','몇번버스야']],
+  ['cross','횡단보도를 건널 때 안내할까요?',['길건널게','횡단보도건널게']],
+  ['vol_up','소리를 키울까요?',['소리키워줘']], ['vol_down','소리를 줄일까요?',['소리줄여줘']],
+];
+function jamo(s){ let o=''; for(const ch of s){ const c=ch.charCodeAt(0)-0xAC00; if(c>=0 && c<11172){ o+=String.fromCharCode(0x1100+Math.floor(c/588), 0x1161+Math.floor(c%588/28)); if(c%28) o+=String.fromCharCode(0x11A7+c%28); } else o+=ch; } return o; }
+function lev(a,b){ let p=Array.from({length:b.length+1},(_,i)=>i); for(let i=1;i<=a.length;i++){ const q=[i]; for(let j=1;j<=b.length;j++) q[j]=Math.min(p[j]+1, q[j-1]+1, p[j-1]+(a[i-1]===b[j-1]?0:1)); p=q; } return p[b.length]; }
+const GUESS_J=GUESS.map(([c,q,ex])=>[c,q,ex.map(jamo)]);
+function guessCommand(alts){
+  let best=null;
+  for(const t of alts){
+    const s=(t||'').replace(/\s+/g,'').replace(/[.,!?~…]/g,'').replace(/세이아이|쎄이아이|세이|sayeye|say/ig,'');
+    if(s.length<2) continue;
+    const js=jamo(s.toLowerCase());
+    for(const [cmd,q,exs] of GUESS_J) for(const e of exs){ const sim=1-lev(js,e)/Math.max(js.length,e.length); if(!best || sim>best.sim) best={cmd,q,sim,heard:s}; }
+  }
+  return best && best.sim>=0.6 ? best : null;
+}
+function askGuess(g){
+  say(`${g.q} 맞으면 네, 아니면 아니요라고 말해 주세요.`);
+  ask('guess', g.q, `들은 말: ${g.heard}`, '네', '아니요',
+      ()=>runCommand(g.cmd), ()=>say('알겠어요. 다시 말해 주세요.'), 10, ()=>{});
 }
 function parseCommand(text){
   const t = digitsFromKo((text||'').replace(/\s+/g,'').toLowerCase());
@@ -872,8 +914,9 @@ function handle(m){
       const prio=m.prio||1;
       { const w=shortWarn(m.text, prio); if(w){ m.text=w.say; m.head=w.head; m.sub=w.sub; } }
       if(INFO.on){ if(prio>=3) vibrate(prio); break; }       /* 정보 묻는 중: 경고 말 안 함 (긴급만 진동) */
-      if(S.lights===false && /신호/.test(m.text)) break;      /* 설정: 신호등 알림 끔 */
-      if(S.caution===false && prio===2) break;                /* 설정: 주의 알림 끔 (위험은 늘 말함) */
+      const isLight=/신호|빨간불|초록불/.test(m.text);
+      if(S.lights===false && isLight) break;                  /* 설정: 신호등 알림 끔 */
+      if(S.caution===false && prio===2 && !isLight) break;    /* 설정: 주의 알림 끔 (위험 · 신호등 빨간불은 늘 말함) */
       S.lastWarns.unshift(m.text); S.lastWarns.length=Math.min(S.lastWarns.length,5);
       beep(prio); vibrate(prio); speech.push('warn', m.text, prio); S.warnAt=performance.now();
       S.latest=m.text;
@@ -1475,7 +1518,7 @@ async function navTick(c){
     if(st.kind!=='arrive' && d<25){
       const nx=NAV.steps[NAV.idx+1], nd=nx ? dist(st.lat,st.lon,nx.lat,nx.lon) : 0;
       const then = nd>=20 ? ` 그다음 앞으로 ${Math.round(nd/10)*10}미터 쭉 가세요.` : '';
-      const t = st.kind==='crosswalk' ? `횡단보도예요. 신호를 확인하세요. ${st.text}`
+      const t = st.kind==='crosswalk' ? `곧 횡단보도 앞이에요. 멈추고 신호를 확인하세요. ${st.text}`
               : side ? `지금 ${side}으로 도세요.${then}` : st.text;
       NAV.saidAt=now;
       if(st.kind==='crosswalk'){ const b=crossBearingFromRoute(st); if(b!=null) setTimeout(()=>{ if(NAV.on) crossStart(b, false); }, 8000); }   /* 신호 기다린 뒤 건너는 동안 방향 지키기 */

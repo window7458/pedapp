@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import statistics
 import sys
 import threading
@@ -182,6 +183,64 @@ def make_trigger(cfg: Config):
     raise ValueError(f"unknown trigger {cfg.trigger} (nav | b0 | none | 모듈:클래스)")
 
 
+class Facing:
+    """11/30 사용자: "다가오는 사람 · 멀어지는 사람 구분 못 함" → 사람 상자 윗부분에 얼굴(YuNet)이 보이면 앞모습(나를 향함),
+    얼굴이 보일 만큼 큰데도 안 보이면 뒷모습(같은 방향으로 걸어감). 얼굴 가리기가 이미 매 장면 찾으니 추가 계산 없음.
+    - 앞모습: "다가오는 사람" + 적어도 주의(2)
+    - 뒷모습: 아주 가까울 때(위험 · escalate)만 "앞에 가는 사람" 주의(2), 그 밖의 다가옴 · 가까움 경고는 말하지 않음
+    - 옆으로 끼어듦(sudden_entry) · 빠른 정면 접근은 얼굴과 관계없이 그대로 (옆모습은 YuNet 이 잘 못 찾는다)
+    - 작아서 판단 못 하면(긴 변 640 기준 키 110 px 미만) 예전 그대로"""
+    MIN_H, WIN, NEED, FRONT, BACK = 110, 1.5, 3, 0.4, 0.1
+    KEEP_RULES = ("sudden_entry", "fast_frontal_approach")
+
+    def __init__(self):
+        self.h = {}
+
+    def update(self, t, dets, faces, W, H):
+        sc = min(1.0, 640 / max(W, H, 1))
+        for d in dets:
+            if getattr(d, "cls", None) != "person" or d.track_id is None or d.track_id < 0:
+                continue
+            x1, y1, x2, y2 = d.box
+            bh = y2 - y1
+            if bh * sc < self.MIN_H:
+                continue
+            seen = any(x1 <= (f[0] + f[2]) / 2 <= x2 and y1 - 0.05 * bh <= (f[1] + f[3]) / 2 <= y1 + 0.35 * bh for f in faces)
+            q = self.h.setdefault(d.track_id, [])
+            q.append((t, seen))
+            while q and t - q[0][0] > self.WIN:
+                q.pop(0)
+        if len(self.h) > 200:
+            self.h = {k: v for k, v in self.h.items() if v and t - v[-1][0] <= self.WIN}
+
+    def of(self, tid, t):
+        q = [s for (ts, s) in self.h.get(tid, []) if t - ts <= self.WIN]
+        if len(q) < self.NEED:
+            return None
+        r = sum(q) / len(q)
+        return "front" if r >= self.FRONT else "back" if r <= self.BACK else None
+
+    def adjust(self, ev):
+        """경고를 바꾼다. 말하지 않을 경고면 False."""
+        if ev.cls != "person" or ev.extra.get("rule") in self.KEEP_RULES:
+            return True
+        f = self.of(ev.track_id, ev.t)
+        text = ev.extra.get("text") or ""
+        if f == "front":
+            ev.extra["text"] = re.sub(r"(\d{1,2}시 방향, )사람에", r"\1다가오는 사람에", text)
+            ev.extra["prio"] = max(2, ev.extra.get("prio", 1))
+            ev.extra["facing"] = f
+        elif f == "back":
+            if ev.extra.get("prio", 1) >= 3 or ev.extra.get("rule") == "escalate_near":
+                ev.extra["text"] = re.sub(r"(\d{1,2}시 방향, )사람에", r"\1앞에 가는 사람에", text)
+                ev.extra["prio"] = 2
+                ev.extra["level"] = "warn"
+                ev.extra["facing"] = f
+            else:
+                return False
+        return True
+
+
 class LivePipeline:
     def __init__(self, cfg: Config, emit, log=print):
         self.cfg, self.emit, self.log = cfg, emit, log
@@ -191,6 +250,7 @@ class LivePipeline:
         self.perception = make_perception(cfg)
         self.trigger = self.perception if getattr(self.perception, "is_trigger", False) else make_trigger(cfg)
         from face_blur import FaceBlur
+        self.facing = Facing()                    # 앞모습 · 뒷모습 (다가오는 사람 / 앞에 가는 사람, 11/30)
         self.blur = FaceBlur(log=log)             # 밖으로 나가는 영상의 얼굴 가리기 (판단은 원본으로)
         self.events = 0
         self.last_track, self.last_text = {}, {}
@@ -299,6 +359,10 @@ class LivePipeline:
             self._perc.append(time.perf_counter() - tp)
             tb = time.perf_counter()
             safe = self.blur.apply(im, dets)                   # 여기부터 저장 · 전송되는 영상은 얼굴을 가린 사본
+            try:
+                self.facing.update(t, dets, getattr(self.blur, "last_faces", []), im.shape[1], im.shape[0])
+            except Exception:
+                pass
             self._blur.append(time.perf_counter() - tb)
             self.last_frame = safe
             if self.on_frame is not None:
@@ -312,6 +376,7 @@ class LivePipeline:
             self._stamps.append(time.perf_counter())
             if (self.preview_enabled or self.live_viewers > 0) and self._fidx % 2 == 0:
                 self._make_preview(safe, dets)
+            self._sum_add(dets)
             self.emit({"type": "dets", "t": round(t, 2), "W": W, "H": H,
                        # SAYEYE_LARGE_CAMERA_V1: same-frame normalized walking corridor
                        "overlay": getattr(self.perception, "preview_overlay", None),
@@ -338,6 +403,12 @@ class LivePipeline:
     # ── 경고 / 설명 (runtime/dispatcher.py와 같은 규칙) ───
     def _on_event(self, fr, ev):
         c = self.cfg.dispatch
+        try:
+            if not self.facing.adjust(ev):
+                sm = self._sum_get(); sm["back"] = sm.get("back", 0) + 1
+                return
+        except Exception:
+            pass
         self.events += 1
         text = ev.extra.get("text") or warn_text_of(ev)           # 트리거가 문장을 직접 줄 수 있다 (hitbox)
         if not getattr(self.trigger, "self_deduped", False):       # 트리거가 이미 중복을 거른다면 여기서 또 거르지 않음
@@ -353,18 +424,47 @@ class LivePipeline:
         direction = direction_of(ev.box, ev.W) if ev.box is not None else "front"
         msg = {"type": "warn", "id": eid, "text": text, "cls": ev.cls, "scenario": ev.scenario,
                "direction": direction, "track_id": ev.track_id, "t": round(ev.t, 2),
-               "prio": ev.extra.get("prio", 1), "level": ev.extra.get("level"), "motion": ev.extra.get("motion")}
+               "prio": ev.extra.get("prio", 1), "level": ev.extra.get("level"), "motion": ev.extra.get("motion"),
+               "facing": ev.extra.get("facing")}
         self.emit(msg)
+        sm = self._sum_get(); sm["w"] += 1; sm["wc"][str(ev.cls)] = sm["wc"].get(str(ev.cls), 0) + 1
         if self.on_warn is not None:
             try:
                 self.on_warn(msg, ev, fr.image, fr.dets)
             except Exception as e:
                 self.log(f"[alerts] {e!r}")
 
+    # ── 1분 요약 (11/30): 실사용 뒤 "탐지가 안 된 건지, 말을 안 한 건지" 를 Cloud 로그로 가리기 위해 ──
+    def _sum_get(self):
+        sm = getattr(self, "_sum", None)
+        if sm is None:
+            sm = self._sum = {"t0": time.time(), "f": 0, "c": {}, "w": 0, "wc": {}}
+        return sm
+
+    def _sum_add(self, dets):
+        sm = self._sum_get(); sm["f"] += 1
+        for d in dets:
+            sm["c"][str(d.cls)] = sm["c"].get(str(d.cls), 0) + 1
+
+    def _sum_flush(self):
+        sm = self._sum_get()
+        if time.time() - sm["t0"] < 60:
+            return
+        self._sum = None
+        if sm["f"] == 0 and sm["w"] == 0:
+            return
+        top = sorted(sm["c"].items(), key=lambda kv: -kv[1])[:6]
+        self.log(f"[1분] 장면 {sm['f']} · 탐지 " + (", ".join(f"{k} {v}" for k, v in top) or "없음")
+                 + f" · 경고 {sm['w']}" + (" (" + ", ".join(f"{k} {v}" for k, v in sm["wc"].items()) + ")" if sm["wc"] else "") + (f" · 뒷모습이라 안 말함 {sm['back']}" if sm.get("back") else ""))
+
     # ── 상태 ──────────────────────────────────────────────
     def _status_loop(self):
         while not self._stop.is_set():
             time.sleep(1.0)
+            try:
+                self._sum_flush()
+            except Exception:
+                pass
             st = self._stamps
             fps = 0.0
             if len(st) >= 2 and st[-1] - st[0] > 0:

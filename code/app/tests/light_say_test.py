@@ -15,7 +15,7 @@ def diag(c, reason, box=front, tid=1): return dict(track_id=tid, color=c, reason
 L = LightSay()
 assert L.step(0.0, [], [diag("red", "awaiting_stable_color")], W) == []           # 아직 안정 안 됨
 out = L.step(0.3, [], [diag("red", "initial_color")], W)
-assert len(out) == 1 and out[0]["message"] == "앞 신호등 빨간불이에요.", out
+assert len(out) == 1 and out[0]["message"].startswith("횡단보도 앞이에요. 빨간불"), out
 assert L.step(5.0, [], [diag("red", "unchanged_color")], W) == []                  # 10초 안
 assert L.step(20.0, [], [diag("red", "unchanged_color")], W) == []                 # 같은 색 25초 안
 assert len(L.step(26.0, [], [diag("red", "unchanged_color")], W)) == 1            # 25초 지나 다시

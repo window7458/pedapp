@@ -20,6 +20,7 @@ class FaceBlur:
         self.enabled = os.environ.get("FACE_BLUR", "1") != "0"
         self.max_side, self.score = max_side, score
         self.det = None
+        self.last_faces = []
         self.name = "off"
         if not self.enabled:
             return
@@ -67,7 +68,8 @@ class FaceBlur:
         """가린 사본을 돌려준다 (원본은 그대로). 가릴 곳이 없으면 원본을 그대로 돌려준다."""
         if not self.enabled:
             return im
-        boxes = self.faces(im) + self.heads(dets)
+        self.last_faces = self.faces(im)                        # 앞모습 · 뒷모습 판단에도 쓴다 (pipeline.Facing)
+        boxes = self.last_faces + self.heads(dets)
         if not boxes:
             return im
         out = im.copy()
