@@ -272,6 +272,40 @@ class Nav:
             raise LookupError(f"'{q}'을 찾지 못했어요")
         return dest
 
+    def where(self, lat: float, lon: float) -> dict:
+        """"여기 어디야" (12/1): 지금 자리의 도로명 · 동 · 건물 이름 → 말할 문장. TMAP 역지오코딩, 안 되면 OpenStreetMap."""
+        a = {}
+        if self.key:
+            try:
+                d = self._tmap_get("geo/reversegeocoding", dict(lat=lat, lon=lon, coordType="WGS84GEO", addressType="A10"))
+                a = d.get("addressInfo") or {}
+            except Exception:
+                a = {}
+        gu = a.get("gu_gun") or ""
+        dong = a.get("legalDong") or a.get("adminDong") or ""
+        road = a.get("roadName") or ""
+        bld = (a.get("buildingName") or "").strip()
+        if not (gu or road or dong):
+            try:
+                import urllib.parse as up
+                j = self._osm_get("https://nominatim.openstreetmap.org/reverse?" + up.urlencode(
+                    {"format": "json", "lat": lat, "lon": lon, "zoom": 18, "accept-language": "ko"})) or {}
+                ad = j.get("address") or {}
+                gu = ad.get("borough") or ad.get("city_district") or ad.get("county") or ""
+                dong = ad.get("quarter") or ad.get("suburb") or ad.get("neighbourhood") or ""
+                road = ad.get("road") or ""
+                bld = (ad.get("building") or ad.get("amenity") or ad.get("shop") or "").strip()
+            except Exception:
+                pass
+        if not (gu or road or dong):
+            raise LookupError("위치를 알 수 없어요")
+        place = " ".join(x for x in (gu, dong) if x)
+        say = f"지금 {place}" + (f", {road} 근처예요." if road else " 근처예요.")
+        bld = re.split(r"[,·/]", bld)[0].strip()      # '인하대,인하공전,정석항공고' → 첫 이름만
+        if bld:
+            say += f" {bld} 앞이에요."
+        return {"say": say, "gu": gu, "dong": dong, "road": road, "building": bld}
+
     def in_building(self, lat: float, lon: float) -> bool | None:
         """OpenStreetMap 건물 윤곽 안에 이 점이 있나 (Overpass is_in). 모르면 None. 결과는 약 15 m 칸으로 10분 기억."""
         k = (round(lat, 4), round(lon, 4))

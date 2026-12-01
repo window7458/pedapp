@@ -77,9 +77,16 @@ async def main():
 
         # ④ 점자블록 말
         for t, want in [('블럭', 'tactile_start'), ('점', 'tactile_start'), ('보도블럭', 'tactile_start'), ('전자블록찾아줘', 'tactile_start'),
-                        ('블럭꺼줘', 'tactile_stop'), ('점심먹자', None), ('전자레인지', None), ('버스언제와', 'bus')]:
+                        ('블럭꺼줘', 'tactile_stop'), ('여기 어디야', 'where'), ('지금 어디쯤이야', 'where'), ('내 위치 알려줘', 'where'), ('얼마나 남았어', 'remain'), ('몇 분 더 걸어야 돼', 'remain'), ('언제 도착해', 'remain'), ('엘리베이터 어디야', 'elevator'), ('점자블록 어디야', 'tactile_start'), ('버스 몇 분 남았어', 'bus'), ('주변환경', 'scene'), ('주변 환경 알려줘', 'scene'), ('주위 환경 설명해줘', 'scene'), ('주변', 'scene'), ('주변상황', 'scene'), ('점심먹자', None), ('전자레인지', None), ('버스언제와', 'bus')]:
             got = await pg.evaluate("(t)=>parseCommand(t)", t); print('④', t, got)
             assert got == want, (t, got)
+        # ⑤ 얼마나 남았어: 길 안내 중이면 남은 거리 · 분
+        await reset()
+        await pg.evaluate("()=>{ NAV.on=true; NAV.dest={name:'인하대역'}; NAV.rem=640; NAV.pace=1/67; runCommand('remain'); }"); await asyncio.sleep(1)
+        p7 = await pg.evaluate("window.__played"); print('⑤ 남음', p7)
+        assert p7 == ['인하대역까지 약 640미터, 걸어서 10분쯤 남았어요.'], p7
+        await reset(); await pg.evaluate("()=>{ NAV.on=false; NAV.dest=null; runCommand('remain'); }"); await asyncio.sleep(1)
+        p8 = await pg.evaluate("window.__played"); print('⑤ 안내 아님', p8); assert '길 안내 중이 아니에요' in p8[0], p8
         assert not errs, errs
         print('field 12/1 ok')
         await b.close()

@@ -757,6 +757,16 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
         except Exception as e:
             raise HTTPException(502, f"주소를 찾지 못했어요 ({type(e).__name__})")
 
+    @app.get("/api/where")
+    async def api_where(lat: float, lon: float):
+        """"여기 어디야" → 지금 자리 (도로명 · 동 · 건물)."""
+        try:
+            return await asyncio.to_thread(nav.where, lat, lon)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"위치를 찾지 못했어요 ({type(e).__name__})")
+
     @app.get("/api/indoor")
     async def api_indoor(lat: float, lon: float):
         """지금 자리가 건물 안인지 (OpenStreetMap 건물 윤곽). 모르면 building=null → 폰이 GPS 정확도로 판단."""
