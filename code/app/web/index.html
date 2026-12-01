@@ -214,7 +214,7 @@ const $ = (s) => document.querySelector(s);
 /* 이 폰의 사용자 번호: 처음 열 때 한 번 만들어 계속 쓴다 → 서버가 사람마다 판단 · 보호자 · 알림 · 설정을 따로 둔다 */
 const UID = (()=>{ try{ let u=localStorage.getItem('sayeye-uid'); if(!u){ u=(crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36)+Math.random().toString(36).slice(2))).replace(/[^A-Za-z0-9_-]/g,''); localStorage.setItem('sayeye-uid',u); } return u; }catch(e){ return 'tmp'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); } })();
 const S = {showBoxes:/[?&]boxes=1\b/.test(location.search) /* 검출 상자: 보행자 화면에선 끔(11/29 사용자). 점검할 땐 주소 끝에 ?boxes=1 · 개발자 화면(/dev)은 늘 보임 */, showCorridor:false /* 보행 통로 칸 (끔) */, showPath:false /* 걷는 방향 화살표 (11/24 사용자: 빼 달라고 함) */, ws:null, running:false, mode:'phone', stream:null, timer:null, rate:1.1, vol:1, guide:true, beep:true, vib:true, fall:true, caution:true, lights:true, navDir:true, indoor:false, saver:false, auto:true, autoIndoor:true, home:null, fix:null, lastFrame:0, lastTouch:0, shareOn:false, stallSaid:false,
-           hc:false, prev:true, listen:true, gps:true, dets:null, detsAt:0, wake:null, seen:false, lastWarns:[], wsOk:false,
+           hc:false, prev:true, listen:true, gps:true, dets:null, detsAt:0, wake:null, seen:false, lastWarns:[], saidWarn:{}, lightNow:null, wsOk:false,
            spokeReady:false, pending:[], sleeping:false, lastAct:performance.now(),  t0:0, latest:'', flashT:null, geo:null, lastGeo:0, fps:0};
 
 function load(){ try{ Object.assign(S, JSON.parse(localStorage.getItem('sayeye')||'{}')); }catch(e){} S.running=false; S.mode='phone'; }   /* 스마트폰 전용 */
@@ -301,7 +301,9 @@ function digitsFromKo(t){
 }
 const speech = (() => {
   let q=[], cur=null, voice=null;
-  const PRI={warn:0,ack:0,ui:1,nav:1,tactile:2,desc:3,scene:4}, TTL={warn:2500,ack:3000,ui:9000,nav:9000,tactile:4000,desc:6500,scene:14000};   /* nav = 길 안내 말 (11/30: 경고에 밀려 버려지지 않게 따로) */   /* ack = 불렀을 때 "네." */
+  const PRI={light:0,warn:0,ack:0,ui:1,nav:1,tactile:2,desc:3,scene:4}, TTL={light:5000,warn:2500,ack:3000,ui:9000,nav:9000,tactile:4000,desc:6500,scene:14000};   /* light = 신호등 (12/1: 경고보다 먼저, 위험만 끊을 수 있고 끊기면 경고 뒤 다시) */
+  const rank=(i)=> i.kind==='warn' && (i.prio||1)>=3 ? -2 : i.kind==='light' ? -1 : PRI[i.kind];
+  let fadeT=null;   /* nav = 길 안내 말 (11/30: 경고에 밀려 버려지지 않게 따로) */   /* ack = 불렀을 때 "네." */
   const aud = new Audio(), clips = new Map(), WAIT = 2500;
   aud.preload = 'auto';
   const norm = (t) => spokenNums(String(t||'').replace(/\s+/g,' ').trim());
@@ -313,22 +315,43 @@ const speech = (() => {
   }
   function prefetch(list, par=1){ let i=0; const next=()=>{ if(i>=list.length) return; fetchClip(list[i++]).then(()=>setTimeout(next,40)); }; for(let k=0;k<par;k++) next(); }
   // SAYEYE_TACTILE_STEPS_V5: optional completion hooks for tactile actions.
-  function push(kind, text, prio, hooks){
+  function push(kind, text, prio, hooks, meta){
     prio = prio||1; let wait=0;
+    if(kind==='light'){
+      q = q.filter(i => i.kind!=='light');             /* 신호등은 가장 최근 색 하나만 */
+      if(cur && cur.kind!=='warn' && cur.kind!=='light' && cur.kind!=='ack'){   /* 대답 · 길 안내 · 설명 중이면 끊고 신호등 먼저 (대답 · 길 안내는 뒤에 다시) */
+        if(cur.kind==='ui' || cur.kind==='nav') q.push({...cur, at:performance.now()});
+        cur=null; wait=softStop(); }
+    }
     if(kind==='warn'){
       q = q.filter(i => i.kind!=='warn' || (i.prio||1) >= prio);   /* 대답(ui)은 버리지 않고 경고 뒤로 */
       /* 끼어들기: 묘사는 모든 경고가, 대답(버스 · 길 안내 등)은 긴급(3)만 끊는다. 끊긴 대답은 경고 뒤에 처음부터 다시.
          예전엔 '511번 …' 대답 중 앞 사람 경고가 대답을 끊고 버렸다. */
       /* 11/30 실사용: 길 안내 말(nav)이 나오는 동안 경고가 줄에서 2.5초 기다리다 버려졌다 → 길 안내 말은 모든 경고가 끊고, 경고 뒤에 다시 */
-      if(cur && ((cur.kind==='warn' && prio > (cur.prio||1)) || cur.kind==='desc' || cur.kind==='scene' || cur.kind==='nav' || (cur.kind==='ui' && prio>=3))){
-        if(cur.kind==='ui' || cur.kind==='nav') q.push({...cur, at:performance.now()});
-        cur=null; cancelNow(); wait=60; }
-    }else if(kind==='ui' && cur && (cur.kind==='desc'||cur.kind==='scene')){ cur=null; cancelNow(); wait=60; }
-    q.push({kind,text,prio,at:performance.now(),...(kind==='tactile' && hooks ? {hooks} : {})});
+      /* 12/1: 신호등은 위험(3)만 끊는다. 끊긴 신호등은 경고 뒤에 지금 색을 한 번 더 (화면에 신호등이 아직 있으면) */
+      const cutLight = cur && cur.kind==='light' && prio>=3;
+      /* 경고가 경고를 끊을 때 거의 다 말했으면(0.7초 안 남음) 끝까지 말하게 둔다 ("차량차량"처럼 끊겼다 다시 시작하지 않게) */
+      const nearEnd = cur && cur.kind==='warn' && cur.playing && isFinite(aud.duration) && aud.duration - aud.currentTime < 0.7;
+      if(cur && !nearEnd && (cutLight || (cur.kind==='warn' && prio > (cur.prio||1)) || cur.kind==='desc' || cur.kind==='scene' || cur.kind==='nav' || (cur.kind==='ui' && prio>=3))){
+        if(cur.kind==='ui' || cur.kind==='nav' || cur.kind==='light') q.push({...cur, at:performance.now(), again:true});
+        cur=null; wait=softStop(); }
+    }else if(kind==='ui' && cur && (cur.kind==='desc'||cur.kind==='scene')){ cur=null; wait=softStop(); }
+    const now=performance.now(), after=(meta && meta.after) || 0;   /* after: 효과음이 끝난 뒤에 말하기 (겹치면 첫 말이 뭉개졌다) */
+    q.push({kind,text,prio,at:now,notBefore:now+after,meta:meta||null,...(kind==='tactile' && hooks ? {hooks} : {})});
+    wait=Math.max(wait, after);
     fetchClip(text);                                 // 순서를 기다리는 동안 미리 받아 둔다
     setTimeout(pump, wait);
   }
-  function cancelNow(){ try{ aud.pause(); }catch(e){} }
+  function cancelNow(){ clearInterval(fadeT); fadeT=null; try{ aud.pause(); }catch(e){} }
+  /* 끊을 때 뚝 자르지 않고 0.15초 동안 소리를 줄이며 멈춘다 (12/1: "차ㄹ.. 시" 처럼 잘려 어색했다). 다음 말은 0.25초 쉬고 */
+  function softStop(){
+    clearInterval(fadeT);
+    if(aud.paused){ return 60; }
+    const v0=aud.volume; let k=0;
+    fadeT=setInterval(()=>{ k++; try{ aud.volume=Math.max(0, v0*(1-k/5)); }catch(e){}
+      if(k>=5){ clearInterval(fadeT); fadeT=null; try{ aud.pause(); aud.volume=v0; }catch(e){} } }, 30);
+    return 250;
+  }
   async function pump(){
     if(cur) return;
     const now=performance.now();
@@ -338,7 +361,11 @@ const speech = (() => {
       return keep;
     });
     if(!q.length){ ears.resume(); return; }
-    q.sort((a,b) => PRI[a.kind]-PRI[b.kind] || (b.prio||1)-(a.prio||1) || a.at-b.at);
+    q.sort((a,b) => rank(a)-rank(b) || (b.prio||1)-(a.prio||1) || a.at-b.at);
+    /* 12/1: 기다리던 경고 · 다시 말할 신호등은 그 물체가 아직 화면에 있을 때만 (지나간 차를 늦게 말하지 않게) */
+    q = q.filter(i => !(i.meta && (i.again || now-i.at>400) && typeof stillThere==='function' && !stillThere(i.meta)));
+    if(!q.length){ ears.resume(); return; }
+    if(fadeT || q[0].notBefore>now){ setTimeout(pump, Math.max(40, (q[0].notBefore||0)-now)); return; }
     /* 사용자가 말하는 중이면(인식 중간 결과가 방금 들어옴) 긴급(3) 경고 말고는 말이 끝날 때까지 기다린다.
        예전엔 '12시 방향 사람…' 경고가 듣기를 끊어 "511 버스 언제 와"가 중간에 잘렸다. */
     if(q[0].kind!=='warn' && q[0].kind!=='ack' && Wake.free() && ears.talking()){ setTimeout(pump, 250); return; }   /* 11/29: 경고는 절대 기다리지 않는다 (길거리 소리를 '말하는 중'으로 오해해 경고가 밀리고 버려졌다) */
@@ -354,7 +381,7 @@ const speech = (() => {
     if(url){
       aud.src=url; aud.playbackRate=Math.max(.6, Math.min(1.8, S.rate/1.1)); aud.volume=S.vol;
       let fell=false; const fb=()=>{ if(fell) return; fell=true; done(false); };   /* 재생 실패 → 폰 기본 음성으로 바꾸지 않고 건너뜀 (화면 글자는 남음) */
-      aud.onended=done; aud.onerror=fb;
+      aud.onended=done; aud.onerror=fb; it.playing=true;
       aud.play().catch(fb);
     } else done(false);                              /* 구글 음성을 못 받음: 다른 목소리로 말하지 않는다 */
   }
@@ -366,8 +393,8 @@ const speech = (() => {
   function dropTactile(){ q=q.filter(i=>i.kind!=='tactile'); if(cur && cur.kind==='tactile'){ cur=null; cancelNow(); setTimeout(pump,40); } }
   /* 끼어들기: 사용자가 말을 시작하면 지금 말하던 안내 · 대답 · 설명을 멈추고 줄도 비운다. 위험(3) 경고만 그대로 */
   function bargeIn(){
-    q=q.filter(i=>i.kind==='warn' || i.kind==='ack');   /* 11/29: 경고 · "네." 는 끊지도 버리지도 않는다 (대답 · 안내 · 설명만) */
-    if(cur && cur.kind!=='warn' && cur.kind!=='ack'){ lastSaid={text:cur.text, at:performance.now()}; cur=null; cancelNow(); setTimeout(pump,40); return true; }
+    q=q.filter(i=>i.kind==='warn' || i.kind==='ack' || i.kind==='light');   /* 11/29: 경고 · "네." · 신호등은 끊지도 버리지도 않는다 (대답 · 안내 · 설명만) */
+    if(cur && cur.kind!=='warn' && cur.kind!=='ack' && cur.kind!=='light'){ lastSaid={text:cur.text, at:performance.now()}; cur=null; cancelNow(); setTimeout(pump,40); return true; }
     return false;
   }
   let lastSaid={text:'', at:0};
@@ -376,6 +403,14 @@ const speech = (() => {
           _done(t){ lastSaid={text:t, at:performance.now()}; }};
 })();
 const say = (text, kind='ui', prio) => { speech.push(kind, text, prio); };
+/* 경고한 물체가 지금 화면에 아직 있는지 (마지막 인식 결과 기준, 1.2초 안 결과만 믿음). 모르면 있다고 본다 */
+function stillThere(meta){
+  if(!meta || !S.dets || !Array.isArray(S.dets.d) || performance.now()-(S.detsAt||0) > 1200) return true;
+  const d=S.dets.d;
+  if(meta.tid!=null && meta.tid>=0 && d.some(x=>x[0]===meta.tid)) return true;
+  if(meta.cls) return d.some(x=>x[1]===meta.cls);
+  return meta.tid==null;
+}
 /* 짧은 경고 문장 전부 (서버 app_tts.SHORT_SENTENCES 와 같은 순서: 앞쪽 방향부터). 안내를 시작하면 폰에 미리 받아 둔다 →
    처음 보는 경고도 기다림 없이 (11/29 측정: 안 받아 둔 문장은 0.9초, 받아 둔 건 바로) */
 const WARN_LABELS=['사람','다가오는 사람','앞에 가는 사람','장애물', ...['자전거','킥보드','오토바이'].flatMap(v=>['','세워진 ','이동 중인 '].map(p=>p+v)),
@@ -617,7 +652,7 @@ function handleSpeech(alts){
 /* ── 못 알아들은 말 → 비슷한 명령이 있으면 되묻기 (11/30): "전자 불록 찾아" → "점자블록을 찾을까요?" 네 → 실행, 아니요 → 취소.
      한글을 자모로 풀어 예문과 편집거리로 비교한다. 비슷함 0.6 이상일 때만 묻고, 아니면 예전처럼 "잘 못 알아들었어요". ── */
 const GUESS=[
-  ['tactile_start','점자블록을 찾을까요?',['점자블록','보도블록','점자블록찾아줘','점자블록안내해줘','점자블록어디있어']],
+  ['tactile_start','점자블록을 찾을까요?',['점자블록','보도블록','보도블럭','점자블럭','블럭','블록','점자','점자블록찾아줘','블럭찾아줘','보도블럭찾아줘','점자블록안내해줘','점자블록어디있어']],
   ['tactile_stop','점자블록 안내를 끌까요?',['점자블록그만','점자블록안내꺼줘']],
   ['scene','주변을 설명할까요?',['주변설명해줘','앞에뭐있어','주변알려줘']],
   ['bus','버스 도착 정보를 알려 드릴까요?',['버스언제와','버스몇분남았어']],
@@ -666,9 +701,12 @@ function parseCommand(text){
   if(/안탔|못탔/.test(t)) return null;                     /* '안 탔어'는 기다리기를 끝내지 않음 */
   if(/(버스|열차|지하철)?(탔어|탔다|탔어요|탔습니다)$/.test(t) && !/안탔|못탔/.test(t)) return 'boarded';   /* '그만 기다려'와 나눔 (예전엔 둘 다 '탔다'로 봄) */
   if(/^(메뉴|기능|메뉴열어|메뉴보여줘|기능보여줘|뭐할수있어)/.test(t)) return 'menu';
-  const TB=/점자블[록럭]|보도블[록럭]|노란블[록럭]|유도블[록럭]|점자길|점자보도/;   /* 크롬이 '점자 블럭' · '보도블럭'으로도 적는다 (11/30 팀원) */
-  if(TB.test(t) && /(그만|중지|멈춰|끝|꺼|끄)/.test(t)) return 'tactile_stop';
-  if(TB.test(t) && /(찾|안내|시작|따라|켜|어디|있어)/.test(t)) return 'tactile_start';
+  /* 점자블록: 크롬이 '점자 블럭' · '보도블럭' · '전자 블록' · '정자불럭' 처럼 적는다 (11/30 · 12/1 팀원). '블럭' · '블록' · '점' · '점자' 한 마디만 해도 켬 */
+  const TB=/[점전정젼][자짜]?[블불뷸][록럭룩락]|보도[블불][록럭]|노란[블불][록럭]|유도[블불][록럭]|점자길|점자보도|^[블불][록럭](이|을|좀)?/;
+  const TB1=/^(점|점자|젖자|전자|블럭|블록|불럭|불록|보도블럭|보도블록|점자블럭|점자블록)(요|좀)?(찾아|찾아줘|찾아줘요|켜|켜줘|안내|안내해줘|시작)?$/;
+  if((TB.test(t)||TB1.test(t)) && /(그만|중지|멈춰|끝|꺼|끄|취소)/.test(t)) return 'tactile_stop';
+  if(TB1.test(t)) return 'tactile_start';
+  if(TB.test(t) && (/(찾|안내|시작|따라|켜|어디|있어|가자|가줘)/.test(t) || t.length<=6)) return 'tactile_start';
   if(/^(나)?(내렸어|내렸다|내렸어요|내렸습니다|하차했어|다내렸어)/.test(t)) return 'trip_off';
   if(TRIP.on && /^(다왔어|다왔다|다왔어요|도착했어|여기야)$/.test(t)) return 'trip_walk_done';
   if(/(버스|기다리기|기다리는거).*(그만|취소|안탈|됐어)|그만기다려|기다리지마|버스탔어|버스탔다|탔어요?$/.test(t)) return 'bus_wait_end';   /* '그만'(안내 중지)보다 먼저 */
@@ -917,8 +955,16 @@ function handle(m){
       const isLight=/신호|빨간불|초록불/.test(m.text);
       if(S.lights===false && isLight) break;                  /* 설정: 신호등 알림 끔 */
       if(S.caution===false && prio===2 && !isLight) break;    /* 설정: 주의 알림 끔 (위험 · 신호등 빨간불은 늘 말함) */
+      /* 12/1: 같은 말(같은 방향 · 같은 대상)을 6초 안에 또 하지 않는다. 위험으로 올라가는 건 말함 */
+      { const k=(m.sub||m.text).replace(/^위험해요\.\s*/,''), now=performance.now(), last=S.saidWarn[k];
+        if(!isLight && last && now-last.at<6000 && prio<=last.prio) break;
+        S.saidWarn[k]={at:now, prio}; for(const x in S.saidWarn) if(now-S.saidWarn[x].at>20000) delete S.saidWarn[x]; }
       S.lastWarns.unshift(m.text); S.lastWarns.length=Math.min(S.lastWarns.length,5);
-      beep(prio); vibrate(prio); speech.push('warn', m.text, prio); S.warnAt=performance.now();
+      beep(prio); vibrate(prio);
+      /* 효과음이 끝난 뒤 말한다 (효과음과 겹쳐 첫 말이 뭉개졌다). 물체 번호를 같이 넘겨, 기다리는 사이 화면에서 사라지면 말하지 않는다 */
+      const meta={tid:m.track_id, cls:m.cls, after:S.beep ? ({3:560,2:420,1:200}[prio]||200) : 0};
+      if(isLight){ meta.cls='traffic_light'; meta.tid=null; S.lightNow={text:m.text, at:performance.now()}; }
+      speech.push(isLight ? 'light' : 'warn', m.text, prio, null, meta); S.warnAt=performance.now();
       S.latest=m.text;
       if(prio>=3) flash('warn', m.head ? `${m.sub}. ${m.head}` : m.text); else if(prio===2) flash('caut', m.head ? `${m.sub}. ${m.head}` : m.text); else calmView();
       break; }

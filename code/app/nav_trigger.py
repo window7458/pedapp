@@ -220,6 +220,37 @@ def _guard_walking_direction():
     wd.recover_direction = recover_direction
 
 
+class Repeat:
+    """12/1 사용자: "말했던 거 계속 반복하고 이미 지나갔는데도". 팀 트리거는 물체(추적 번호)마다 한 번 경고하는데,
+    길가에 선 차들은 추적 번호가 자주 바뀌어 같은 차를 계속 새 물체로 경고했다 (광주 1분에 차량 경고 최대 20번).
+    같은 종류(사람 · 탈것 · 장애물 …)가 같은 방향(시계 ±1)에서 6초 안에 또 나오면 말하지 않는다.
+    위험(urgent)은 앞서 같은 쪽이 주의였을 때(가까워짐)만 통과, 위험 다음 위험은 3초 안에 다시 말하지 않는다."""
+    KEEP, KEEP_URGENT = 6.0, 3.0
+
+    def __init__(self):
+        self.said = []              # (t, label, clock, urgent)
+
+    def step(self, t, events):
+        self.said = [s for s in self.said if t - s[0] <= self.KEEP]
+        out = []
+        for e in events:
+            ev = e.get("event", "")
+            if ev.startswith("light_") or e.get("rule_group") == "stairs" or e.get("clock") is None:
+                out.append(e)
+                continue
+            label = _label_of(e.get("message")) or str(e.get("class_id"))
+            ck, urgent = int(e["clock"]), e.get("priority") == "urgent"
+            near = [s for s in self.said if s[1] == label and min((s[2] - ck) % 12, (ck - s[2]) % 12) <= 1]
+            if urgent:
+                if any(s[3] and t - s[0] <= self.KEEP_URGENT for s in near):
+                    continue
+            elif near:
+                continue
+            self.said.append((t, label, ck, urgent))
+            out.append(e)
+        return out
+
+
 class LightSay:
     """11/30 실사용: "신호등이 가깝거나 멀어도 인식 자체가 안 됨". 팀 LightRule 은 색이 '바뀌는 순간'만 알려서,
     이미 빨간불(초록불)인 신호등 앞에 서면 아무 말도 없었다. 같은 신호등 색이 안정적으로 보이면(LightRule 의 initial · unchanged)
@@ -389,6 +420,7 @@ class NavTrigger:
         self._stairs_t = -1e9
         self.escalate = Escalate()
         self.lightsay = LightSay()
+        self.repeat = Repeat()
         self._lock = threading.Lock()
         self.preview_overlay = None
         self.info = {"imgsz": imgsz, "crop": crop}
@@ -502,6 +534,10 @@ class NavTrigger:
                 pass
             try:                                          # ⑤ 신호등 지금 색 (바뀔 때만 말하던 것 보완, 11/30)
                 events = events + self.lightsay.step(t, events, debug.get("light_decisions", []), image.shape[1])
+            except Exception:
+                pass
+            try:                                          # ⑥ 같은 종류 · 같은 방향 6초 안 반복 경고 거르기 (12/1)
+                events = self.repeat.step(t, events)
             except Exception:
                 pass
             self._pending = events

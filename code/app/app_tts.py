@@ -29,15 +29,25 @@ NAV = Path(__file__).resolve().parent / "navigation_trigger"
 API = "https://texttospeech.googleapis.com/v1/text:synthesize"
 
 
+_HOURS = {1: "한", 2: "두", 3: "세", 4: "네", 5: "다섯", 6: "여섯", 7: "일곱", 8: "여덟", 9: "아홉", 10: "열", 11: "열한", 12: "열두"}
+
+
+def clock_words(text: str) -> str:
+    """'12시' → '열두 시'. 트리거 규칙은 '12시 방향'만 바꿔서, 짧은 경고 '위험해요. 12시 차량.'은 숫자 그대로 음성 합성에 들어가
+    "12 위험해요 시 차량"처럼 뭉개지거나 순서가 꼬여 들렸다 (12/1 광주 영상). 숫자 시는 모두 고유어로 읽게 한다."""
+    import re
+    return re.sub(r"(?<![\d:])(1[0-2]|[1-9])\s*시(?![\d각])", lambda m: _HOURS[int(m[1])] + " 시", text)
+
+
 def _speak_text():
-    """트리거 tts.py 의 읽기 규칙. 불러오지 못하면 그대로 읽는다."""
+    """트리거 tts.py 의 읽기 규칙 + 숫자 시 고유어로. 불러오지 못하면 숫자 시만 바꾼다."""
     try:
         spec = importlib.util.spec_from_file_location("nav_tts", NAV / "tts.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.speak_text
+        return lambda t: clock_words(mod.speak_text(t))
     except Exception:
-        return lambda t: t
+        return clock_words
 
 
 class _Token:
