@@ -110,10 +110,10 @@
 </div>
 
 <div id="pairView" role="dialog" aria-modal="true" aria-label="보호자 연결" hidden
-     style="position:fixed;inset:0;z-index:60;background:#fff;color:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px 16px;text-align:center">
+     style="position:fixed;inset:0;z-index:60;background:#fff;color:#000;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:14px;padding:max(24px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));text-align:center;overflow-y:auto">
   <h2 style="margin:0;font-size:24px">보호자 연결</h2>
   <p style="margin:0;font-size:17px">보호자에게 이 화면을 보여 주세요.<br>보호자 폰 카메라로 찍으면 연결돼요.</p>
-  <div id="pairQr" aria-hidden="true" style="width:min(78vw,340px)"></div>
+  <div id="pairQr" aria-hidden="true" style="width:min(78vw,340px,52vh);flex:none;line-height:0"></div>
   <p id="pairLeft" style="margin:0;font-size:14px;color:#555"></p>
   <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
     <button class="btn" id="pairShare">멀리 있으면 링크 보내기</button>
@@ -1083,7 +1083,7 @@ function stopGeo(){ if(S.geo!=null){ navigator.geolocation.clearWatch(S.geo); S.
 /* ── 보호자 연결: 서버가 준 1회용 링크(10분)를 QR 로 크게 띄운다. 보호자가 찍으면 'paired' 가 와서 닫힌다 ── */
 let pairT=null, pairUrl='';
 function showPair(m){
-  pairUrl=m.url; $('#pairQr').innerHTML=m.qr; const svg=$('#pairQr svg'); if(svg){ svg.style.width='100%'; svg.style.height='auto'; }
+  pairUrl=m.url; $('#pairQr').innerHTML=m.qr; const svg=$('#pairQr svg'); if(svg){ if(!svg.getAttribute('viewBox')){ const w=parseFloat(svg.getAttribute('width'))||0, h=parseFloat(svg.getAttribute('height'))||w; if(w) svg.setAttribute('viewBox',`0 0 ${w} ${h}`); } svg.removeAttribute('width'); svg.removeAttribute('height'); svg.style.width='100%'; svg.style.height='auto'; svg.style.display='block'; }
   $('#pairView').hidden=false; openSheet(false);
   const end=Date.now()+(m.ttl||600)*1000; clearInterval(pairT);
   const tick=()=>{ const s=Math.max(0,Math.round((end-Date.now())/1000)); $('#pairLeft').textContent=`${Math.floor(s/60)}분 ${s%60}초 안에 찍어 주세요 · 한 번만 쓸 수 있어요`; if(!s) closePair(); };

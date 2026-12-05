@@ -959,7 +959,7 @@ def build_app(cfg: Config, source: str | None = None, pin: str = "000000", alert
                         proto = ws.headers.get("x-forwarded-proto") or ("https" if ws.url.scheme == "wss" else "http")
                         url = f"{proto}://{ws.headers.get('host')}/guardian?pair={user.pairing.new_code()}" + (f"&k={key}" if key else "")
                         buf = io.BytesIO()
-                        segno.make(url, error="m").save(buf, kind="svg", scale=8, border=3, dark="#000", light="#fff")
+                        segno.make(url, error="m").save(buf, kind="svg", scale=8, border=4, dark="#000", light="#fff", omitsize=True)  # viewBox 만 → 화면 폭에 맞게 줄어듦(잘림 방지)
                         await ws.send_text(json.dumps({"type": "pair_link", "url": url, "ttl": Pairing.TTL,
                                                        "qr": buf.getvalue().decode()}))
                     elif t == "unpair_all" and role == "pedestrian":

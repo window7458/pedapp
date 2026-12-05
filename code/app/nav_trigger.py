@@ -517,14 +517,19 @@ class NavTrigger:
                     except Exception:
                         pass
                     sf.__dict__.pop("step", None)
-            try:                                          # ③ 계단 따로 알림 (트리거의 '장애물' 경고와 겹치지 않게)
-                hz = float(debug.get("context", {}).get("horizon") or 0) or None
-                st = self.stairs.update(t, debug.get("detections", []), image.shape[1], image.shape[0], hz)
-                if st:
-                    self._stairs_t = t
-                    events = [e for e in events if e.get("class_id") != 8] + [st]
-                elif t - self._stairs_t < 5.0:
-                    events = [e for e in events if e.get("class_id") != 8]
+            # ③ 계단 알림 없음 (12/5 결정): 계단은 아예 말하지 않는다. 팀 트리거가 계단(class 8)으로 낸 경고도 버린다.
+            #    예전 StairsWatch 알림을 되살리려면 STAIRS_ALERT=1
+            try:
+                if os.environ.get("STAIRS_ALERT", "0") == "1":
+                    hz = float(debug.get("context", {}).get("horizon") or 0) or None
+                    st = self.stairs.update(t, debug.get("detections", []), image.shape[1], image.shape[0], hz)
+                    if st:
+                        self._stairs_t = t
+                        events = [e for e in events if e.get("class_id") != 8] + [st]
+                    elif t - self._stairs_t < 5.0:
+                        events = [e for e in events if e.get("class_id") != 8]
+                else:
+                    events = [e for e in events if e.get("class_id") != 8 and e.get("class") != "stairs"]
             except Exception:
                 pass
             try:                                          # ④ 주의 준 물체가 위험 거리까지 오면 위험으로 한 번 더 (11/29)
